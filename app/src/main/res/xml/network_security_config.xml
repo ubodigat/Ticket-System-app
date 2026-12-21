@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Plan v2 §5: nur HTTPS. Vertraut werden die System-CAs und die per MDM/Benutzer installierten
+  Firmen-CAs. Selbst signierte Serverzertifikate werden NICHT pauschal akzeptiert, sondern nur
+  ueber einen pro Serverprofil bestaetigten SHA-256-Pin (core/network/PinningTrustManager.kt).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

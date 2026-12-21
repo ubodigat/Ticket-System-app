@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plan v2 §6: Managed Configurations fuer Android Enterprise / MDM. -->
+<restrictions xmlns:android="http://schemas.android.com/apk/res/android">
+    <restriction
+        android:key="server_url"
+        android:restrictionType="string"
+        android:title="@string/mdm_server_url"
+        android:defaultValue="" />
+    <restriction
+        android:key="server_name"
+        android:restrictionType="string"
+        android:title="@string/mdm_server_name"
+        android:defaultValue="" />
+    <restriction
+        android:key="cert_pin"
+        android:restrictionType="string"
+        android:title="@string/mdm_cert_pin"
+        android:defaultValue="" />
+    <restriction
+        android:key="require_app_lock"
+        android:restrictionType="bool"
+        android:title="@string/mdm_require_app_lock"
+        android:defaultValue="false" />
+    <restriction
+        android:key="block_screenshots"
+        android:restrictionType="bool"
+        android:title="@string/mdm_block_screenshots"
+        android:defaultValue="false" />
+    <restriction
+        android:key="allow_additional_servers"
+        android:restrictionType="bool"
+        android:title="@string/mdm_allow_additional_servers"
+        android:defaultValue="true" />
+</restrictions>

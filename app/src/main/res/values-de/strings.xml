@@ -1,0 +1,336 @@
+<resources>
+    <string name="profile_language">Sprache</string>
+    <string name="home_no_activity">Keine laufende Tätigkeit</string>
+    <string name="ticket_scope_server_update">Dieser Filter ist nach dem Serverupdate verfügbar.</string>
+    <string name="profile_knowledge">Wissensdatenbank</string>
+    <string name="profile_knowledge_empty">Keine Artikel gefunden</string>
+    <string name="profile_sync">Synchronisierung</string>
+    <string name="profile_sync_now">Einstellungen und Timer aktualisieren</string>
+    <string name="profile_settings_title">Einstellungen</string>
+    <string name="timer_title">Zeiterfassung</string>
+    <string name="timer_current">Aktuelle Tätigkeit</string>
+    <string name="timer_today">Heute</string>
+    <string name="timer_week">Diese Woche</string>
+    <string name="timer_history_title">Zeitbuchungen</string>
+    <string name="timer_month_total">Erfasste Zeit im Monat</string>
+    <string name="ticket_add_attachments">Anhänge hinzufügen</string>
+    <string name="ticket_attachment_n">Anhang %1$d</string>
+    <string name="ticket_scope_all">Alle</string>
+    <string name="ticket_scope_mine">Meine</string>
+    <string name="ticket_scope_unassigned">Nicht zugewiesen</string>
+    <!-- MDM (app_restrictions.xml) -->
+    <string name="mdm_server_url">Serveradresse</string>
+    <string name="mdm_server_name">Servername</string>
+    <string name="mdm_cert_pin">Zertifikat-Fingerabdruck (SHA-256)</string>
+    <string name="mdm_require_app_lock">App-Sperre erzwingen</string>
+    <string name="mdm_block_screenshots">Screenshots blockieren</string>
+    <string name="mdm_allow_additional_servers">Weitere Server erlauben</string>
+
+    <!-- Allgemein -->
+    <string name="action_back">Zurück</string>
+    <string name="action_cancel">Abbrechen</string>
+    <string name="action_remove">Entfernen</string>
+    <string name="action_retry">Erneut versuchen</string>
+    <string name="action_save">Speichern</string>
+    <string name="action_send">Senden</string>
+    <string name="loading">Wird geladen</string>
+    <string name="saved">Gespeichert</string>
+    <string name="more_actions">Weitere Aktionen</string>
+    <string name="filter_all">Alle</string>
+    <string name="detail_placeholder">Wähle einen Eintrag aus, um die Details zu sehen.</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Start</string>
+    <string name="nav_tickets">Tickets</string>
+    <string name="nav_devices">Geräte</string>
+    <string name="todo_done">Erledigt</string>
+    <string name="todo_open">Offen</string>
+    <string name="nav_todos">Aufgaben</string>
+    <string name="profile_accent_color">Akzentfarbe</string>
+    <string name="profile_accent_default">Serverstandard</string>
+    <string name="nav_profile">Profil</string>
+    <string name="timer_minutes_adjust">Angepasste Dauer (Minuten)</string>
+    <string name="timer_minutes_server">Leer lassen für die serverseitig gemessene Zeit</string>
+    <string name="timer_solution">Lösungsdokumentation</string>
+    <string name="timer_final_solution">Abschließende Lösung</string>
+    <string name="timer_solution_cause">Ursache</string>
+    <string name="timer_solution_action">Maßnahme</string>
+    <string name="timer_solution_result">Lösung</string>
+    <string name="timer_notification_channel">Zeiterfassung</string>
+    <string name="timer_notification_title">Zeiterfassung läuft</string>
+    <string name="timer_notification_body">Antippen, um die App zu öffnen</string>
+    <string name="timer_history_server_update">Die letzten Zeiten sind nach dem Serverupdate verfügbar.</string>
+    <string name="timer_recent">Letzte erfasste Zeiten</string>
+    <string name="timer_no_entries">Noch keine Zeitbuchungen vorhanden.</string>
+    <string name="timer_choose_work">Ticket oder Aufgabe auswählen</string>
+    <string name="nav_timer">Zeiten</string>
+    <string name="ticket_filters">Tickets filtern</string>
+    <string name="action_close">Schließen</string>
+    <string name="ticket_person_search">Person suchen</string>
+    <string name="ticket_for_person">Ticket für</string>
+    <string name="ticket_for_me">Mich selbst</string>
+    <string name="server_disconnected">Keine Verbindung zum Server. Änderungen können derzeit nicht gespeichert werden.</string>
+    <string name="nav_notifications">Benachrichtigungen</string>
+
+    <!-- Dauer / Fristen -->
+    <string name="duration_days">%d T.</string>
+    <string name="duration_hours">%d Std.</string>
+    <string name="duration_minutes">%d Min.</string>
+    <string name="due_overdue">seit %s überfällig</string>
+    <string name="due_in">fällig in %s</string>
+
+    <!-- Status / Priorität -->
+    <string name="status_new">Neu</string>
+    <string name="status_in_progress">In Bearbeitung</string>
+    <string name="status_waiting_user">Warten auf Benutzer</string>
+    <string name="status_waiting_vendor">Warten auf externen Dienstleister</string>
+    <string name="status_waiting_internal">Warten auf interne Rückmeldung</string>
+    <string name="status_closed">Geschlossen</string>
+    <string name="priority_low">Niedrig</string>
+    <string name="priority_normal">Normal</string>
+    <string name="priority_high">Hoch</string>
+    <string name="priority_critical">Kritisch</string>
+
+    <!-- Fehler -->
+    <string name="error_offline">Keine Verbindung zum Server. Bitte Netzwerk prüfen.</string>
+    <string name="error_certificate">Das Serverzertifikat konnte nicht geprüft werden.</string>
+    <string name="error_unauthorized">Deine Sitzung ist beendet. Bitte melde dich erneut an.</string>
+    <string name="error_forbidden">Dafür fehlt dir die Berechtigung.</string>
+    <string name="error_module_disabled">Diese Funktion ist auf dem Server ausgeschaltet.</string>
+    <string name="error_not_found">Nicht gefunden oder nicht mehr verfügbar.</string>
+    <string name="error_csrf">Sicherheitsprüfung fehlgeschlagen. Bitte erneut versuchen.</string>
+    <string name="error_rate_limited">Zu viele Versuche. Bitte kurz warten.</string>
+    <string name="error_file_too_large">Die Datei ist zu groß.</string>
+    <string name="error_file_type">Dieser Dateityp ist nicht erlaubt.</string>
+    <string name="error_activity_required">Bitte beschreibe die Tätigkeit.</string>
+    <string name="error_invalid_code">Der Code ist ungültig.</string>
+    <string name="error_location_required">Bitte wähle einen Standort.</string>
+    <string name="error_unavailable">Der Server ist vorübergehend nicht erreichbar.</string>
+    <string name="error_custom_field">Bitte fülle alle Pflichtfelder korrekt aus.</string>
+    <string name="error_generic_code">Etwas ist schiefgelaufen (%s).</string>
+    <string name="error_generic">Etwas ist schiefgelaufen.</string>
+
+    <!-- Server hinzufügen -->
+    <string name="add_server_title">Mit deinem Ticketsystem verbinden</string>
+    <string name="add_server_body">Gib die Adresse des Ticketsystems deines Unternehmens ein, z. B. tickets.beispiel.de.</string>
+    <string name="add_server_url">Serveradresse</string>
+    <string name="add_server_url_hint">https:// musst du nicht eingeben – das wird automatisch ergänzt.</string>
+    <string name="add_server_invalid_url">Bitte gib eine gültige HTTPS-Adresse ein.</string>
+    <string name="add_server_not_ticket_system">Unter dieser Adresse wurde kein Ticketsystem gefunden.</string>
+    <string name="add_server_trust_and_connect">Vertrauen und verbinden</string>
+    <string name="add_server_connect">Verbinden</string>
+    <string name="add_server_local_network_title">Zugriff auf lokales Netzwerk erlauben</string>
+    <string name="add_server_local_network_body">Dieser Ticketserver befindet sich im lokalen Netzwerk. Erlaube den Zugriff auf Geräte in der Nähe, damit die App sich verbinden kann.</string>
+    <string name="add_server_local_network_denied">Für die Verbindung zu diesem Server ist der Zugriff auf das lokale Netzwerk erforderlich.</string>
+    <string name="add_server_open_settings">App-Einstellungen öffnen</string>
+    <string name="action_continue">Weiter</string>
+    <string name="cert_untrusted_title">Unbekanntes Zertifikat</string>
+    <string name="cert_untrusted_body">Der Server nutzt ein Zertifikat, dem dieses Gerät nicht vertraut (z. B. selbst signiert). Fahre nur fort, wenn der Fingerabdruck mit dem deiner Administration übereinstimmt.</string>
+    <string name="cert_fingerprint">SHA-256-Fingerabdruck</string>
+    <string name="cert_confirm">Ich habe den Fingerabdruck verglichen und vertraue diesem Server.</string>
+
+    <!-- Anmeldung -->
+    <string name="login_session_expired">Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.</string>
+    <string name="login_passkey_required">Dein Konto verlangt einen Passkey. Die Passkey-Anmeldung ist in der App noch nicht verfügbar; bitte nutze die Weboberfläche.</string>
+    <string name="login_enrollment_required">Die Zwei-Faktor-Anmeldung muss zuerst eingerichtet werden. Bitte melde dich einmal in der Weboberfläche an.</string>
+    <string name="login_change_server">Server wechseln</string>
+    <string name="login_username">Benutzername</string>
+    <string name="login_password">Passwort</string>
+    <string name="login_hide_password">Passwort verbergen</string>
+    <string name="login_show_password">Passwort anzeigen</string>
+    <string name="login_submit">Anmelden</string>
+    <string name="login_totp_title">Zwei-Faktor-Anmeldung</string>
+    <string name="login_totp_body">Gib den sechsstelligen Code aus deiner Authenticator-App ein.</string>
+    <string name="login_totp_code">Code</string>
+    <string name="login_verify">Bestätigen</string>
+
+    <!-- Sperre -->
+    <string name="lock_title">App gesperrt</string>
+    <string name="lock_body">Entsperre mit Fingerabdruck, Gesicht oder Geräte-PIN.</string>
+    <string name="lock_unlock">Entsperren</string>
+    <string name="lock_prompt_title">Ticket-App entsperren</string>
+
+    <!-- Start -->
+    <string name="home_greeting">Hallo, %s</string>
+    <string name="home_offline">Offline: Es wird der zuletzt bekannte Stand angezeigt.</string>
+    <string name="home_assigned_to_me">Mir zugewiesen</string>
+    <string name="home_my_open_tickets">Meine offenen Tickets</string>
+    <string name="home_nothing_open">Gerade ist nichts offen.</string>
+    <string name="home_unassigned">Nicht zugewiesen (%d)</string>
+    <string name="home_all_tickets">Alle Tickets</string>
+    <string name="home_all_todos">Alle Aufgaben</string>
+    <string name="home_work_overview">Meine Arbeit</string>
+    <string name="home_unassigned_title">Nicht zugewiesene Tickets</string>
+    <string name="home_open_todos">Offene Aufgaben</string>
+    <string name="home_view_all">Alle ansehen</string>
+
+    <!-- Tickets -->
+    <string name="ticket_new">Neues Ticket</string>
+    <string name="ticket_search">Tickets durchsuchen</string>
+    <string name="ticket_filter_mine">Meine</string>
+    <string name="ticket_empty">Keine Tickets gefunden.</string>
+    <string name="ticket_add_photo">Foto hinzufügen</string>
+    <string name="ticket_take_over">Übernehmen</string>
+    <string name="ticket_change_status">Status ändern</string>
+    <string name="ticket_tab_conversation">Verlauf</string>
+    <string name="ticket_tab_notes">Intern</string>
+    <string name="ticket_tab_attachments">Dateien</string>
+    <string name="ticket_no_messages">Noch keine Nachrichten.</string>
+    <string name="ticket_no_notes">Keine internen Notizen.</string>
+    <string name="ticket_no_attachments">Keine Anhänge.</string>
+    <string name="ticket_by">von %s</string>
+    <string name="ticket_assigned_to">Zugewiesen an %s</string>
+    <string name="ticket_unassigned">Nicht zugewiesen</string>
+    <string name="ticket_has_attachments">Mit Anhängen</string>
+    <string name="ticket_reply_public">Antwort</string>
+    <string name="ticket_reply_internal">Interne Notiz</string>
+    <string name="ticket_reply_hint">Antwort schreiben…</string>
+    <string name="ticket_note_hint">Interne Notiz (nur für Mitarbeitende sichtbar)…</string>
+    <string name="ticket_category">Kategorie</string>
+    <string name="ticket_category_none">Keine Kategorie</string>
+    <string name="ticket_title">Betreff</string>
+    <string name="ticket_description">Beschreibung</string>
+    <string name="ticket_priority">Priorität</string>
+    <string name="ticket_location">Standort</string>
+    <string name="ticket_device">Gerät</string>
+    <string name="ticket_device_none">Kein Gerät</string>
+    <string name="ticket_photo_n">Foto %d</string>
+    <string name="ticket_submit">Ticket erstellen</string>
+
+    <!-- Geräte -->
+    <string name="device_search">Inventarnummer, Name, Seriennummer suchen</string>
+    <string name="device_empty">Keine Geräte gefunden.</string>
+    <string name="device_open_count">%d offen</string>
+    <string name="device_open_tickets_warning">Zu diesem Gerät gibt es bereits %d offene(s) Ticket(s). Bitte prüfe, ob das Problem schon gemeldet wurde.</string>
+    <string name="device_report_problem">Störung melden</string>
+    <string name="device_details">Details</string>
+    <string name="device_status">Status</string>
+    <string name="device_condition">Zustand</string>
+    <string name="device_serial">Seriennummer</string>
+    <string name="device_location_detail">Standortdetail</string>
+    <string name="device_cost_center">Kostenstelle</string>
+    <string name="device_purchase_date">Kaufdatum</string>
+    <string name="device_warranty">Garantie bis</string>
+    <string name="device_notes">Notizen</string>
+    <string name="device_ticket_history">Ticketverlauf</string>
+    <string name="device_no_tickets">Keine Tickets zu diesem Gerät.</string>
+
+    <!-- Scanner -->
+    <string name="scan_title">Gerät scannen</string>
+    <string name="scan_torch">Taschenlampe</string>
+    <string name="scan_permission_title">Kamerazugriff benötigt</string>
+    <string name="scan_permission_body">Die Kamera wird nur zum Lesen von Geräteetiketten genutzt. Du kannst den Code auch von Hand eingeben.</string>
+    <string name="scan_permission_grant">Kamera erlauben</string>
+    <string name="scan_not_found">Kein Gerät zu „%s“ gefunden.</string>
+    <string name="scan_hint">Richte die Kamera auf den QR- oder Barcode des Geräteetiketts.</string>
+    <string name="scan_manual">Inventarnummer oder Code</string>
+    <string name="scan_lookup">Suchen</string>
+
+    <!-- Aufgaben / Zeiterfassung / Benachrichtigungen -->
+    <string name="todo_new">Neue Aufgabe</string>
+    <string name="todo_add">Aufgabe hinzufügen</string>
+    <string name="todo_empty">Keine Aufgaben.</string>
+    <string name="timer_start">Zeiterfassung starten</string>
+    <string name="timer_stop">Stopp</string>
+    <string name="timer_running">Zeiterfassung läuft · %s</string>
+    <string name="timer_stopped">Zeiterfassung gestoppt · %s</string>
+    <string name="timer_book_title">Zeit buchen</string>
+    <string name="timer_activity">Was hast du gemacht?</string>
+    <string name="timer_book">Buchen</string>
+    <string name="timer_idle">Keine laufende Zeiterfassung.</string>
+    <string name="timer_open_ticket">Ticket öffnen</string>
+    <string name="notifications_empty">Keine Benachrichtigungen.</string>
+    <string name="notifications_mark_all">Alle als gelesen markieren</string>
+
+    <!-- Profil -->
+    <string name="role_superadmin">Superadmin</string>
+    <string name="role_admin">Admin</string>
+    <string name="role_user">Benutzer</string>
+    <string name="profile_servers">Serververbindungen</string>
+    <string name="profile_pinned">Zertifikat gepinnt</string>
+    <string name="profile_managed">von deiner Organisation verwaltet</string>
+    <string name="profile_add_server">Server hinzufügen</string>
+    <string name="profile_remove_server">Server entfernen</string>
+    <string name="profile_remove_server_body">„%s“ von diesem Gerät entfernen? Du wirst abgemeldet und alle gespeicherten Daten zu diesem Server werden gelöscht.</string>
+    <string name="profile_appearance">Darstellung</string>
+    <string name="profile_theme">Design</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Hell</string>
+    <string name="theme_dark">Dunkel</string>
+    <string name="profile_dynamic_color">Dynamische Farben</string>
+    <string name="profile_dynamic_color_body">Farben aus dem Hintergrundbild verwenden</string>
+    <string name="profile_security">Konto und Sicherheit</string>
+    <string name="profile_app_lock">App-Sperre</string>
+    <string name="profile_app_lock_body">Nach Hintergrundnutzung Fingerabdruck, Gesicht oder PIN verlangen</string>
+    <string name="profile_app_lock_forced">Von deiner Organisation vorgegeben</string>
+    <string name="profile_app_lock_unavailable">Auf diesem Gerät ist keine Displaysperre eingerichtet</string>
+    <string name="profile_logout">Abmelden</string>
+    <string name="profile_logout_body">Von diesem Server abmelden? Gespeicherte Daten zu diesem Server werden vom Gerät gelöscht.</string>
+    <string name="profile_version">Version %s</string>
+
+    <!-- Ticket erstellen (Vorlage) -->
+    <string name="ticket_subject_hint">Betreff eingeben</string>
+    <string name="ticket_category_hint">Kategorie auswählen</string>
+    <string name="ticket_description_hint">Fehler oder Anliegen beschreiben</string>
+    <string name="ticket_location_hint">Standort auswählen</string>
+    <string name="ticket_linked_device">Verknüpftes Gerät</string>
+    <string name="ticket_device_hint">Gerät auswählen</string>
+    <string name="ticket_created_for">Erstellt für</string>
+    <string name="ticket_person_search_hint">Name, Benutzername oder E-Mail</string>
+    <string name="ticket_person_none_found">Keine passende Person gefunden.</string>
+    <string name="ticket_person_clear">Auswahl entfernen</string>
+
+    <!-- Ticketdetails (Vorlage) -->
+    <string name="ticket_details_title">Ticketdetails</string>
+    <string name="ticket_tab_details">Details</string>
+    <string name="ticket_tab_tasks">Aufgaben</string>
+    <string name="ticket_message_hint">Nachricht schreiben …</string>
+    <string name="ticket_internal_toggle">Als interne Notiz senden</string>
+    <string name="ticket_internal_label">Intern</string>
+    <string name="ticket_detail_created">Erstellt</string>
+    <string name="ticket_detail_created_by">Erstellt von</string>
+    <string name="ticket_detail_assignee">Zuständig</string>
+    <string name="ticket_detail_due">Fällig</string>
+    <string name="time_today_at">Heute, %s Uhr</string>
+    <string name="time_yesterday_at">Gestern, %s Uhr</string>
+
+    <!-- Aufgabendetails (Vorlage) -->
+    <string name="todo_detail_title">Aufgabendetails</string>
+    <string name="todo_description">Beschreibung</string>
+    <string name="todo_linked_ticket">Verknüpftes Ticket</string>
+    <string name="todo_complete">Aufgabe abschließen</string>
+    <string name="todo_reopen">Wieder öffnen</string>
+    <string name="todo_due_today">Fällig heute</string>
+    <string name="todo_due_tomorrow">Fällig morgen</string>
+    <string name="todo_due_on">Fällig am %s</string>
+    <string name="todo_overdue_since">Überfällig seit %s</string>
+    <string name="todo_not_found">Diese Aufgabe gibt es nicht mehr.</string>
+
+    <!-- Taetigkeit dokumentieren (wie Webversion) -->
+    <string name="timer_doc_title">Tätigkeit dokumentieren</string>
+    <string name="timer_doc_ticket">Ticket</string>
+    <string name="timer_doc_todo">Aufgabe</string>
+    <string name="timer_doc_period">Zeitraum</string>
+    <string name="timer_doc_measured">Gemessen</string>
+    <string name="timer_doc_recorded">Erfasste Zeit (Minuten)</string>
+    <string name="timer_doc_recorded_hint">Bei Bedarf anpassen, z. B. wenn das Stoppen vergessen wurde. Eine Änderung wird im Ticket-Protokoll vermerkt.</string>
+    <string name="timer_doc_minutes_invalid">Bitte 1 bis 20160 Minuten eingeben.</string>
+    <string name="timer_doc_prompt_required">Bitte beschreibe deine Tätigkeit, um die Zeiterfassung abzuschließen.</string>
+    <string name="timer_doc_prompt_optional">Optional: kurz beschreiben, was du gemacht hast.</string>
+    <string name="timer_doc_activity_required">Tätigkeit (Pflichtfeld)</string>
+    <string name="timer_doc_activity_optional">Tätigkeit (optional)</string>
+    <string name="timer_doc_solution">Lösungsdokumentation (optional)</string>
+    <string name="timer_doc_solution_hint">Analyse, Ursache, Lösungsweg, nächste Schritte …</string>
+    <string name="timer_doc_measure">Durchgeführte Maßnahme</string>
+    <string name="timer_doc_save">Zeit und Dokumentation speichern</string>
+    <string name="timer_doc_saved">Zeit und Dokumentation gespeichert.</string>
+    <string name="timer_doc_later">Später</string>
+    <string name="format_bold">Fett</string>
+    <string name="format_italic">Kursiv</string>
+    <string name="format_list">Liste</string>
+    <string name="format_numbered">Nummerierte Liste</string>
+    <plurals name="minutes_count">
+        <item quantity="one">%d Minute</item>
+        <item quantity="other">%d Minuten</item>
+    </plurals>
+</resources>
