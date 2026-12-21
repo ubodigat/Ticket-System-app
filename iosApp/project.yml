@@ -1,0 +1,35 @@
+name: TicketSystem
+
+options:
+  bundleIdPrefix: com.ubodigat
+  deploymentTarget:
+    iOS: "17.0"
+
+targets:
+  TicketSystem:
+    type: application
+    platform: iOS
+
+    sources:
+      - Sources
+
+    dependencies:
+      - framework: ../shared/build/bin/iosSimulatorArm64/debugFramework/TicketSystemShared.framework
+        embed: false
+
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ubodigat.ticketsystem
+        PRODUCT_NAME: TicketSystem
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Ticket System"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        SWIFT_VERSION: "5.0"
+
+schemes:
+  TicketSystem:
+    build:
+      targets:
+        TicketSystem: all

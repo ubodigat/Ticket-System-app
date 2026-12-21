@@ -41,3 +41,24 @@ jobs:
       - name: Build iPhone Device Framework
         run: |
           bash ./gradlew :shared:linkDebugFrameworkIosArm64 --no-daemon
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          cd iosApp
+          xcodegen generate
+
+      - name: Build iOS application
+        run: |
+          xcodebuild \
+            -project iosApp/TicketSystem.xcodeproj \
+            -scheme TicketSystem \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath iosApp/build \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            build
