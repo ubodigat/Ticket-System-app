@@ -1,0 +1,51 @@
+name: Android Preview Release
+
+on:
+  push:
+    tags:
+      - 'v*-alpha.*'
+
+permissions:
+  contents: read
+
+jobs:
+  android-release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Build Android APK
+        run: .\gradlew.bat :app:assembleDebug --no-daemon
+
+      - name: Prepare release files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release
+          Copy-Item app/build/outputs/apk/debug/app-debug.apk release/Ticket-System-Android.apk
+
+      - name: Create checksums
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash release/Ticket-System-Android.apk -Algorithm SHA256).Hash.ToLower()
+          "$hash  Ticket-System-Android.apk" | Set-Content release/SHA256SUMS.txt
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" release/Ticket-System-Android.apk release/SHA256SUMS.txt --verify-tag --draft --prerelease --title "Ticket System $env:GITHUB_REF_NAME" --notes "Android development preview. Not intended for production use."
