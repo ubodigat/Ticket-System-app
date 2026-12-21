@@ -25,4 +25,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ticket-system"
-include(":app")
+include(":app", ":shared")
