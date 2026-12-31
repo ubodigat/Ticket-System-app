@@ -1,0 +1,10 @@
+// Uses a separate build directory on Windows. The normal project outputs stay untouched.
+// Example: ./gradlew -I tools/gradle/isolated-windows-build.init.gradle -DticketBuildRoot=... :core:allTests
+def override = gradle.startParameter.systemPropertiesArgs['ticketBuildRoot']
+if (!override) throw new GradleException('Set -DticketBuildRoot to a writable, isolated directory')
+def root = new File(gradle.startParameter.currentDir, override).canonicalFile
+println "Isolated build root: $root"
+gradle.beforeProject { project ->
+    def name = project.path == ':' ? 'root' : project.path.substring(1).replace(':', '_')
+    project.layout.buildDirectory.set(new File(root, name))
+}

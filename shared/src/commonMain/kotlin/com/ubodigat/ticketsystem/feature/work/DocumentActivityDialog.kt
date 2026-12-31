@@ -17,14 +17,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.FormatBold
-import androidx.compose.material.icons.outlined.FormatItalic
-import androidx.compose.material.icons.outlined.FormatListNumbered
-import androidx.compose.material.icons.outlined.Lightbulb
-import androidx.compose.material.icons.outlined.Search
+import com.ubodigat.ticketsystem.shared.icons.Icons
+import com.ubodigat.ticketsystem.shared.icons.automirrored.outlined.FormatListBulleted
+import com.ubodigat.ticketsystem.shared.icons.outlined.Build
+import com.ubodigat.ticketsystem.shared.icons.outlined.FormatBold
+import com.ubodigat.ticketsystem.shared.icons.outlined.FormatItalic
+import com.ubodigat.ticketsystem.shared.icons.outlined.FormatListNumbered
+import com.ubodigat.ticketsystem.shared.icons.outlined.Lightbulb
+import com.ubodigat.ticketsystem.shared.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,9 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,11 +57,15 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.widget.Toast
-import com.ubodigat.ticketsystem.R
+import com.ubodigat.ticketsystem.shared.resources.*
+import com.ubodigat.ticketsystem.core.designsystem.LocalShowMessage
+import com.ubodigat.ticketsystem.core.designsystem.now
+import com.ubodigat.ticketsystem.core.designsystem.toLocal
+import com.ubodigat.ticketsystem.platform.formatLocalDate
+import com.ubodigat.ticketsystem.platform.formatLocalTime
+import kotlin.time.Instant
 import com.ubodigat.ticketsystem.core.designsystem.FieldShape
 import com.ubodigat.ticketsystem.core.designsystem.FormTextField
 import com.ubodigat.ticketsystem.core.designsystem.LocalSemanticColors
@@ -69,17 +73,12 @@ import com.ubodigat.ticketsystem.core.designsystem.errorMessage
 import com.ubodigat.ticketsystem.core.designsystem.parseServerTime
 import com.ubodigat.ticketsystem.core.model.WorkTimer
 import com.ubodigat.ticketsystem.core.network.CompleteTimerRequest
-import java.time.Duration
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 /** Server-Werte fuer solution_type (routes/workTimers.ts) und ihre Darstellung wie im Web. */
-private enum class SolutionType(val value: String, val label: Int, val icon: ImageVector) {
-    CAUSE("Ursache", R.string.timer_solution_cause, Icons.Outlined.Search),
-    MEASURE("Maßnahme", R.string.timer_doc_measure, Icons.Outlined.Build),
-    SOLUTION("Lösung", R.string.timer_solution_result, Icons.Outlined.Lightbulb),
+private enum class SolutionType(val value: String, val label: StringResource, val icon: ImageVector) {
+    CAUSE("Ursache", Res.string.timer_solution_cause, Icons.Outlined.Search),
+    MEASURE("Maßnahme", Res.string.timer_doc_measure, Icons.Outlined.Build),
+    SOLUTION("Lösung", Res.string.timer_solution_result, Icons.Outlined.Lightbulb),
 }
 
 /**
@@ -87,7 +86,7 @@ private enum class SolutionType(val value: String, val label: Int, val icon: Ima
  * Einmal in der App-Shell eingebunden, damit der Dialog von jedem Tab aus erscheint.
  */
 @Composable
-fun TimerCompletionHost(viewModel: TimerViewModel = hiltViewModel(key = "timer-completion")) {
+fun TimerCompletionHost(viewModel: TimerViewModel = koinViewModel(key = "timer-completion")) {
     val timer by viewModel.timer.collectAsStateWithLifecycle()
     val postponed by viewModel.postponedTimerId.collectAsStateWithLifecycle()
     val current = timer ?: return
@@ -98,17 +97,17 @@ fun TimerCompletionHost(viewModel: TimerViewModel = hiltViewModel(key = "timer-c
 
 @Composable
 private fun DocumentActivityDialog(timer: WorkTimer, viewModel: TimerViewModel) {
-    val context = LocalContext.current
+    val showMessage = LocalShowMessage.current
     val label by viewModel.workLabel.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val required = viewModel.activityRequired
     val isTicket = timer.ticketId != null
 
-    val start = parseServerTime(timer.startedAt) ?: Instant.now()
-    val end = parseServerTime(timer.stoppedAt) ?: Instant.now()
+    val start = parseServerTime(timer.startedAt) ?: now()
+    val end = parseServerTime(timer.stoppedAt) ?: now()
     // Gleiche Rundung wie der Server (timerMinutes): angefangene Minuten zaehlen, mindestens 1.
-    val measured = maxOf(1, ((Duration.between(start, end).toMillis() + 59_999) / 60_000).toInt())
+    val measured = maxOf(1, (((end - start).inWholeMilliseconds + 59_999) / 60_000).toInt())
 
     var minutesText by rememberSaveable(timer.id) { mutableStateOf(measured.toString()) }
     var activity by rememberSaveable(timer.id) { mutableStateOf("") }
@@ -120,12 +119,12 @@ private fun DocumentActivityDialog(timer: WorkTimer, viewModel: TimerViewModel) 
     val minutes = minutesText.toIntOrNull()
     val minutesValid = minutes != null && minutes in 1..20160
     val activityMissing = required && activity.isBlank()
-    val savedText = stringResource(R.string.timer_doc_saved)
+    val savedText = stringResource(Res.string.timer_doc_saved)
 
     Dialog(
         // Wie im Web nicht durch Tippen daneben schliessbar; "Spaeter" laesst den Timer gestoppt stehen.
         onDismissRequest = viewModel::postpone,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false),
+        properties = com.ubodigat.ticketsystem.platform.fullWidthDialogProperties(),
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -134,7 +133,7 @@ private fun DocumentActivityDialog(timer: WorkTimer, viewModel: TimerViewModel) 
         ) {
             Column {
                 Text(
-                    stringResource(R.string.timer_doc_title),
+                    stringResource(Res.string.timer_doc_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
@@ -146,12 +145,12 @@ private fun DocumentActivityDialog(timer: WorkTimer, viewModel: TimerViewModel) 
                 ) {
                     SummaryCard(
                         rows = listOf(
-                            stringResource(if (isTicket) R.string.timer_doc_ticket else R.string.timer_doc_todo) to (label ?: "…"),
-                            stringResource(R.string.timer_doc_period) to formatPeriod(start, end),
-                            stringResource(R.string.timer_doc_measured) to pluralStringResource(R.plurals.minutes_count, measured, measured),
+                            stringResource(if (isTicket) Res.string.timer_doc_ticket else Res.string.timer_doc_todo) to (label ?: "…"),
+                            stringResource(Res.string.timer_doc_period) to formatPeriod(start, end),
+                            stringResource(Res.string.timer_doc_measured) to pluralStringResource(Res.plurals.minutes_count, measured, measured),
                         ),
                     )
-                    DialogLabel(stringResource(R.string.timer_doc_recorded))
+                    DialogLabel(stringResource(Res.string.timer_doc_recorded))
                     FormTextField(
                         value = minutesText,
                         onValueChange = { minutesText = it.filter(Char::isDigit).take(5) },
@@ -161,15 +160,15 @@ private fun DocumentActivityDialog(timer: WorkTimer, viewModel: TimerViewModel) 
                         modifier = Modifier.width(180.dp),
                     )
                     Text(
-                        stringResource(if (showValidation && !minutesValid) R.string.timer_doc_minutes_invalid else R.string.timer_doc_recorded_hint),
+                        stringResource(if (showValidation && !minutesValid) Res.string.timer_doc_minutes_invalid else Res.string.timer_doc_recorded_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (showValidation && !minutesValid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        stringResource(if (required) R.string.timer_doc_prompt_required else R.string.timer_doc_prompt_optional),
+                        stringResource(if (required) Res.string.timer_doc_prompt_required else Res.string.timer_doc_prompt_optional),
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    DialogLabel(stringResource(if (required) R.string.timer_doc_activity_required else R.string.timer_doc_activity_optional))
+                    DialogLabel(stringResource(if (required) Res.string.timer_doc_activity_required else Res.string.timer_doc_activity_optional))
                     FormTextField(
                         value = activity,
                         onValueChange = { activity = it.take(4000) },
@@ -194,7 +193,7 @@ private fun DocumentActivityDialog(timer: WorkTimer, viewModel: TimerViewModel) 
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = viewModel::postpone, enabled = !busy) { Text(stringResource(R.string.timer_doc_later)) }
+                    TextButton(onClick = viewModel::postpone, enabled = !busy) { Text(stringResource(Res.string.timer_doc_later)) }
                     Spacer(Modifier.weight(1f))
                     Button(
                         onClick = {
@@ -209,14 +208,14 @@ private fun DocumentActivityDialog(timer: WorkTimer, viewModel: TimerViewModel) 
                                     solutionType = solutionType.value.takeIf { isTicket && solutionText.isNotEmpty() },
                                     solutionFinal = (solutionType == SolutionType.SOLUTION && solutionFinal).takeIf { isTicket && solutionText.isNotEmpty() },
                                 ),
-                            ) { Toast.makeText(context, savedText, Toast.LENGTH_SHORT).show() }
+                            ) { showMessage(savedText) }
                         },
                         enabled = !busy,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        else Text(stringResource(R.string.timer_doc_save), fontWeight = FontWeight.SemiBold)
+                        else Text(stringResource(Res.string.timer_doc_save), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -272,7 +271,7 @@ private fun SolutionSection(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.timer_doc_solution), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Text(stringResource(Res.string.timer_doc_solution), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val semantic = LocalSemanticColors.current
                 SolutionType.entries.forEach { option ->
@@ -302,27 +301,27 @@ private fun SolutionSection(
                 }
             }
             Row {
-                FormatButton(Icons.Outlined.FormatBold, R.string.format_bold) { onSolutionChange(solution.wrapSelection("**")) }
-                FormatButton(Icons.Outlined.FormatItalic, R.string.format_italic) { onSolutionChange(solution.wrapSelection("*")) }
-                FormatButton(Icons.AutoMirrored.Outlined.FormatListBulleted, R.string.format_list) { onSolutionChange(solution.prefixLines(numbered = false)) }
-                FormatButton(Icons.Outlined.FormatListNumbered, R.string.format_numbered) { onSolutionChange(solution.prefixLines(numbered = true)) }
+                FormatButton(Icons.Outlined.FormatBold, Res.string.format_bold) { onSolutionChange(solution.wrapSelection("**")) }
+                FormatButton(Icons.Outlined.FormatItalic, Res.string.format_italic) { onSolutionChange(solution.wrapSelection("*")) }
+                FormatButton(Icons.AutoMirrored.Outlined.FormatListBulleted, Res.string.format_list) { onSolutionChange(solution.prefixLines(numbered = false)) }
+                FormatButton(Icons.Outlined.FormatListNumbered, Res.string.format_numbered) { onSolutionChange(solution.prefixLines(numbered = true)) }
             }
             FormTextField(
                 value = solution,
                 onValueChange = onSolutionChange,
-                placeholder = stringResource(R.string.timer_doc_solution_hint),
+                placeholder = stringResource(Res.string.timer_doc_solution_hint),
                 minLines = 3,
             )
             if (type == SolutionType.SOLUTION) Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = final, onCheckedChange = onFinalChange)
-                Text(stringResource(R.string.timer_final_solution), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(Res.string.timer_final_solution), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
 }
 
 @Composable
-private fun FormatButton(icon: ImageVector, label: Int, onClick: () -> Unit) {
+private fun FormatButton(icon: ImageVector, label: StringResource, onClick: () -> Unit) {
     IconButton(onClick = onClick) { Icon(icon, contentDescription = stringResource(label), Modifier.size(20.dp)) }
 }
 
@@ -348,11 +347,9 @@ internal fun TextFieldValue.prefixLines(numbered: Boolean): TextFieldValue {
 
 /** "21.12.2026 12:24 – 12:25"; ueber Mitternacht mit beiden Daten. */
 private fun formatPeriod(start: Instant, end: Instant): String {
-    val zone = ZoneId.systemDefault()
-    val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-    val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-    val s = start.atZone(zone)
-    val e = end.atZone(zone)
-    val startText = "${s.format(date)} ${s.format(time)}"
-    return if (s.toLocalDate() == e.toLocalDate()) "$startText – ${e.format(time)}" else "$startText – ${e.format(date)} ${e.format(time)}"
+    val s = start.toLocal()
+    val e = end.toLocal()
+    val startText = "${formatLocalDate(s.date)} ${formatLocalTime(s.time)}"
+    val endTime = formatLocalTime(e.time)
+    return if (s.date == e.date) "$startText – $endTime" else "$startText – ${formatLocalDate(e.date)} $endTime"
 }

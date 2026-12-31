@@ -1,9 +1,7 @@
 ﻿name: iOS Framework Build
 
 on:
-  push:
-    branches:
-      - feature/kotlin-multiplatform
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -34,6 +32,10 @@ jobs:
           uname -m
           java -version
 
+      - name: Run Kotlin iOS simulator tests
+        run: |
+          bash ./gradlew :core:iosSimulatorArm64Test :shared:iosSimulatorArm64Test --no-daemon --no-configuration-cache
+
       - name: Build iPhone Simulator Framework
         run: |
           bash ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 --no-daemon
@@ -47,6 +49,7 @@ jobs:
 
       - name: Generate Xcode project
         run: |
+          bash ./gradlew writeIosVersion --no-daemon --no-configuration-cache
           cd iosApp
           xcodegen generate
 
@@ -62,3 +65,41 @@ jobs:
             ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO \
             build
+
+      - name: Test iOS application in simulator
+        run: |
+          simulator_id=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.state == "Shutdown" or .state == "Booted") | select(.name | startswith("iPhone"))][0].udid')
+          test -n "$simulator_id" && test "$simulator_id" != null
+          xcodebuild \
+            -project iosApp/TicketSystem.xcodeproj \
+            -scheme TicketSystem \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
+            -derivedDataPath iosApp/build \
+            -resultBundlePath iosApp/build/UITests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
+      - name: Build unsigned iOS Release app for simulator
+        run: |
+          xcodebuild \
+            -project iosApp/TicketSystem.xcodeproj \
+            -scheme TicketSystem \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath iosApp/build \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          app=iosApp/build/Build/Products/Release-iphonesimulator/TicketSystem.app
+          test -d "$app"
+          mkdir -p release
+          ditto -c -k --sequesterRsrc --keepParent "$app" release/iOS-Simulator-UNSIGNED-NOT-FOR-DEVICE.zip
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-simulator-unsigned-not-for-device
+          path: release/iOS-Simulator-UNSIGNED-NOT-FOR-DEVICE.zip
+          if-no-files-found: error
+          retention-days: 7

@@ -17,10 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Inbox
+import com.ubodigat.ticketsystem.shared.icons.Icons
+import com.ubodigat.ticketsystem.shared.icons.outlined.CloudOff
+import com.ubodigat.ticketsystem.shared.icons.outlined.ErrorOutline
+import com.ubodigat.ticketsystem.shared.icons.outlined.Inbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,16 +33,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.ubodigat.ticketsystem.R
+import com.ubodigat.ticketsystem.shared.resources.*
 import com.ubodigat.ticketsystem.core.model.TicketPriority
 import com.ubodigat.ticketsystem.core.model.TicketStatus
 import com.ubodigat.ticketsystem.core.network.ApiError
+
+/**
+ * Kurze Bestaetigung, die auch nach dem Schliessen eines Dialogs sichtbar bleibt (Snackbar am App-Rand).
+ * Gesetzt in App(); ersetzt Android-Toasts plattformneutral.
+ */
+val LocalShowMessage = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
 
 /** Kleines Etikett im Stil der Web-Badges (--badge-h: 22px). */
 @Composable
@@ -131,38 +137,46 @@ fun ErrorState(error: Throwable, onRetry: (() -> Unit)?, modifier: Modifier = Mo
         icon = if (error is ApiError.Offline) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline,
         title = errorMessage(error),
         modifier = modifier,
-        action = onRetry?.let { retry -> { FilledTonalButton(onClick = retry) { Text(stringResource(R.string.action_retry)) } } },
+        action = onRetry?.let { retry -> { FilledTonalButton(onClick = retry) { Text(stringResource(Res.string.action_retry)) } } },
     )
 }
 
 /** Fehlercodes des Servers in lesbaren Text uebersetzen (nie Freitext des Servers ungeprueft anzeigen). */
 @Composable
 fun errorMessage(error: Throwable): String = when (error) {
-    is ApiError.Offline -> stringResource(R.string.error_offline)
-    is ApiError.Certificate -> stringResource(R.string.error_certificate)
-    is ApiError.Unauthorized -> error.detail ?: stringResource(R.string.error_unauthorized)
+    is ApiError.Offline -> stringResource(Res.string.error_offline)
+    is ApiError.Certificate -> stringResource(Res.string.error_certificate)
+    is ApiError.Unauthorized -> error.detail ?: stringResource(Res.string.error_unauthorized)
     is ApiError.Server -> when (error.code) {
-        "forbidden" -> stringResource(R.string.error_forbidden)
-        "module_disabled" -> stringResource(R.string.error_module_disabled)
-        "not_found", "ticket_not_found", "ticket_not_available" -> stringResource(R.string.error_not_found)
-        "csrf_failed" -> stringResource(R.string.error_csrf)
+        "forbidden" -> stringResource(Res.string.error_forbidden)
+        "module_disabled" -> stringResource(Res.string.error_module_disabled)
+        "not_found", "ticket_not_found", "ticket_not_available" -> stringResource(Res.string.error_not_found)
+        "csrf_failed" -> stringResource(Res.string.error_csrf)
         "too_many_attempts", "upload_quota_exceeded", "upload_capacity_exceeded", "upload_validation_busy" ->
-            stringResource(R.string.error_rate_limited)
-        "file_too_large" -> stringResource(R.string.error_file_too_large)
-        "extension_not_allowed", "file_type_not_allowed" -> stringResource(R.string.error_file_type)
-        "activity_required" -> stringResource(R.string.error_activity_required)
-        "invalid_code" -> stringResource(R.string.error_invalid_code)
-        "location_required" -> stringResource(R.string.error_location_required)
-        "temporarily_unavailable" -> stringResource(R.string.error_unavailable)
-        "custom_field_required", "custom_field_invalid" -> stringResource(R.string.error_custom_field)
+            stringResource(Res.string.error_rate_limited)
+        "file_too_large" -> stringResource(Res.string.error_file_too_large)
+        "extension_not_allowed", "file_type_not_allowed" -> stringResource(Res.string.error_file_type)
+        "activity_required" -> stringResource(Res.string.error_activity_required)
+        "invalid_code" -> stringResource(Res.string.error_invalid_code)
+        "location_required" -> stringResource(Res.string.error_location_required)
+        "temporarily_unavailable" -> stringResource(Res.string.error_unavailable)
+        "custom_field_required", "custom_field_invalid" -> stringResource(Res.string.error_custom_field)
+        "idempotency_in_progress" -> stringResource(Res.string.error_request_in_progress)
+        "idempotency_outcome_unknown" -> stringResource(Res.string.error_outcome_unknown)
+        // Geraeteuebergreifender Abgleich (MOBILE_API_CONTRACT.md §4/§5)
+        "timer_changed" -> stringResource(Res.string.error_timer_changed)
+        "timer_not_found" -> stringResource(Res.string.error_timer_gone)
+        "timer_already_running" -> stringResource(Res.string.error_timer_running)
+        "timer_stopped" -> stringResource(Res.string.error_timer_already_stopped)
+        "timer_not_stopped" -> stringResource(Res.string.error_timer_not_stopped)
+        "ticket_changed" -> stringResource(Res.string.error_ticket_changed)
         else -> when {
-            error.status == 429 -> stringResource(R.string.error_rate_limited)
-            error.status >= 500 -> stringResource(R.string.error_unavailable)
-            error.detail != null -> error.detail
-            else -> stringResource(R.string.error_generic_code, error.code ?: error.status.toString())
+            error.status == 429 -> stringResource(Res.string.error_rate_limited)
+            error.status >= 500 -> stringResource(Res.string.error_unavailable)
+            else -> error.detail ?: stringResource(Res.string.error_generic_code, error.code ?: error.status.toString())
         }
     }
-    else -> stringResource(R.string.error_generic)
+    else -> stringResource(Res.string.error_generic)
 }
 
 /** Ladeplatzhalter fuer Listen (Plan v2 §3 Skeleton-Loading). */
@@ -170,7 +184,7 @@ fun errorMessage(error: Throwable): String = when (error) {
 fun SkeletonList(rows: Int = 6, modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "skeleton")
     val alpha by transition.animateFloat(0.35f, 0.8f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "alpha")
-    val loading = stringResource(R.string.loading)
+    val loading = stringResource(Res.string.loading)
     Column(modifier.fillMaxWidth().padding(16.dp).semantics { contentDescription = loading }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(rows) {
             Row(verticalAlignment = Alignment.CenterVertically) {

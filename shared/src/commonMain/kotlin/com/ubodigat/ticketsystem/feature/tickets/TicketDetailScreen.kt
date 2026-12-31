@@ -1,10 +1,9 @@
 package com.ubodigat.ticketsystem.feature.tickets
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,15 +20,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.PersonAdd
-import androidx.compose.material.icons.outlined.Timer
+import com.ubodigat.ticketsystem.shared.icons.Icons
+import com.ubodigat.ticketsystem.shared.icons.automirrored.outlined.Send
+import com.ubodigat.ticketsystem.shared.icons.outlined.AccountCircle
+import com.ubodigat.ticketsystem.shared.icons.outlined.AttachFile
+import com.ubodigat.ticketsystem.shared.icons.outlined.Lock
+import com.ubodigat.ticketsystem.shared.icons.outlined.LockOpen
+import com.ubodigat.ticketsystem.shared.icons.outlined.MoreVert
+import com.ubodigat.ticketsystem.shared.icons.outlined.PersonAdd
+import com.ubodigat.ticketsystem.shared.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +36,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,6 +55,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,15 +64,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.ubodigat.ticketsystem.R
+import com.ubodigat.ticketsystem.shared.resources.*
 import com.ubodigat.ticketsystem.core.designsystem.DueBadge
 import com.ubodigat.ticketsystem.core.designsystem.EmptyState
 import com.ubodigat.ticketsystem.core.designsystem.ErrorState
@@ -92,6 +92,11 @@ import com.ubodigat.ticketsystem.core.model.TicketMessage
 import com.ubodigat.ticketsystem.core.model.TicketNote
 import com.ubodigat.ticketsystem.core.model.TicketStatus
 import com.ubodigat.ticketsystem.core.model.Todo
+import com.ubodigat.ticketsystem.core.model.TicketTimeEntry
+import com.ubodigat.ticketsystem.navigation.EditTicketKey
+import com.ubodigat.ticketsystem.shared.icons.outlined.Edit
+import com.ubodigat.ticketsystem.shared.icons.outlined.Delete
+import kotlin.time.Instant
 import com.ubodigat.ticketsystem.core.session.SessionManager
 import com.ubodigat.ticketsystem.core.session.SessionState
 import com.ubodigat.ticketsystem.data.TicketRepository
@@ -99,20 +104,21 @@ import com.ubodigat.ticketsystem.data.UploadRepository
 import com.ubodigat.ticketsystem.data.WorkRepository
 import com.ubodigat.ticketsystem.navigation.AppTopBar
 import com.ubodigat.ticketsystem.navigation.Navigator
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedFactory
-import dagger.assisted.AssistedInject
-import dagger.hilt.android.lifecycle.HiltViewModel
+import com.ubodigat.ticketsystem.core.platform.PickedFile
+import com.ubodigat.ticketsystem.platform.rememberFilePicker
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
+import com.ubodigat.ticketsystem.core.designsystem.toLocal
+import com.ubodigat.ticketsystem.core.designsystem.today
+import com.ubodigat.ticketsystem.platform.formatLocalTime
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.minus
 
 data class TicketDetailData(
     val ticket: TicketDetail,
@@ -121,17 +127,17 @@ data class TicketDetailData(
     val attachments: List<Attachment>,
     val todos: List<Todo>,
     val todosError: Throwable? = null,
+    /** Zeitbuchungen (nur Support-Konten). */
+    val timeEntries: List<TicketTimeEntry> = emptyList(),
 )
 
-@HiltViewModel(assistedFactory = TicketDetailViewModel.Factory::class)
-class TicketDetailViewModel @AssistedInject constructor(
-    @Assisted private val ticketId: String,
+class TicketDetailViewModel(
+    private val ticketId: String,
     private val repository: TicketRepository,
     private val uploads: UploadRepository,
     private val work: WorkRepository,
     private val session: SessionManager,
 ) : ViewModel() {
-    @AssistedFactory interface Factory { fun create(ticketId: String): TicketDetailViewModel }
 
     private val _state = MutableStateFlow<LoadState<TicketDetailData>>(LoadState.Loading)
     val state = _state.asStateFlow()
@@ -143,11 +149,19 @@ class TicketDetailViewModel @AssistedInject constructor(
     /** null = Erfolg, sonst Fehler fuer die Snackbar. */
     val events = _messages.receiveAsFlow()
     val timer = work.timer
+    private val _staff = MutableStateFlow<List<AuthUser>>(emptyList())
+    val staff = _staff.asStateFlow()
+    private val _staffError = MutableStateFlow<Throwable?>(null)
+    val staffError = _staffError.asStateFlow()
 
     val user: AuthUser? get() = (session.state.value as? SessionState.SignedIn)?.user
     val isStaff get() = user?.roleEnum?.isStaff == true
 
-    init { load() }
+    init {
+        load()
+        // Nach "Ticket bearbeiten" neu laden.
+        viewModelScope.launch { repository.changed.collect { if (it == ticketId) load(refresh = true) } }
+    }
 
     fun load(refresh: Boolean = false) {
         if (refresh) _refreshing.value = true else _state.value = LoadState.Loading
@@ -157,6 +171,7 @@ class TicketDetailViewModel @AssistedInject constructor(
             val notes = async { if (isStaff) repository.notes(ticketId) else Result.success(emptyList()) }
             val attachments = async { repository.attachments(ticketId) }
             val todos = async { repository.todosForTicket(ticketId) }
+            val timeEntries = async { if (isStaff) repository.timeEntries(ticketId) else Result.success(emptyList()) }
             ticket.await().fold(
                 onSuccess = {
                     _state.value = LoadState.Success(
@@ -167,6 +182,7 @@ class TicketDetailViewModel @AssistedInject constructor(
                             attachments.await().getOrDefault(emptyList()),
                             todos.await().getOrDefault(emptyList()),
                             todos.await().exceptionOrNull(),
+                            timeEntries.await().getOrDefault(emptyList()),
                         ),
                     )
                 },
@@ -188,16 +204,44 @@ class TicketDetailViewModel @AssistedInject constructor(
         repository.assignToMe(ticketId, u.id, u.username).map { }
     }
 
-    fun upload(uris: List<Uri>) = action {
+    fun upload(files: List<PickedFile>) = action {
         var result = Result.success(Unit)
-        for (uri in uris) {
-            result = uploads.uploadToTicket(ticketId, uri)
+        for (file in files) {
+            result = uploads.uploadToTicket(ticketId, file)
             if (result.isFailure) break
         }
         result
     }
 
     fun startTimer() = action { work.startForTicket(ticketId).map { } }
+
+    /** Manuelle Zeitbuchung; [onDone] schliesst den Dialog nur bei Erfolg. */
+    fun addTimeEntry(minutes: Int, note: String, startedAt: Instant?, onDone: () -> Unit) = action {
+        repository.addTimeEntry(ticketId, minutes, note, startedAt).map { }.onSuccess { onDone() }
+    }
+
+    fun deleteTimeEntry(entry: TicketTimeEntry) = action { repository.deleteTimeEntry(ticketId, entry.id) }
+
+    fun loadStaff() {
+        viewModelScope.launch {
+            repository.staff().fold(
+                onSuccess = { _staff.value = it; _staffError.value = null },
+                onFailure = { _staffError.value = it },
+            )
+        }
+    }
+
+    fun createTodo(content: String, assigneeUserId: String?, onDone: () -> Unit) = action {
+        repository.createTodoForTicket(ticketId, content, assigneeUserId).map { }.onSuccess { onDone() }
+    }
+
+    fun updateTodo(todo: Todo, content: String, assigneeUserId: String?, onDone: () -> Unit) = action {
+        repository.updateTodoForTicket(ticketId, todo, content, assigneeUserId).onSuccess { onDone() }
+    }
+
+    fun deleteTodo(todo: Todo, onDone: () -> Unit) = action {
+        repository.deleteTodoForTicket(ticketId, todo.id).onSuccess { onDone() }
+    }
 
     /** Ticket-Aufgaben abhaken: PATCH /tickets/{id}/todos/{todoId}. */
     fun setTodoDone(todo: Todo, done: Boolean) = action {
@@ -218,14 +262,14 @@ class TicketDetailViewModel @AssistedInject constructor(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TicketDetailScreen(ticketId: String, navigator: Navigator, showBack: Boolean = true) {
-    val viewModel = hiltViewModel<TicketDetailViewModel, TicketDetailViewModel.Factory>(key = ticketId) { it.create(ticketId) }
+    val viewModel = koinViewModel<TicketDetailViewModel>(key = "ticket:$ticketId") { parametersOf(ticketId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var pendingError by remember { mutableStateOf<Throwable?>(null) }
     var statusDialog by remember { mutableStateOf(false) }
-    val savedText = stringResource(R.string.saved)
+    val savedText = stringResource(Res.string.saved)
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { error -> if (error == null) snackbar.showSnackbar(savedText) else pendingError = error }
@@ -234,13 +278,11 @@ fun TicketDetailScreen(ticketId: String, navigator: Navigator, showBack: Boolean
         val text = errorMessage(error)
         LaunchedEffect(error) { snackbar.showSnackbar(text); pendingError = null }
     }
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) viewModel.upload(uris.take(5))
-    }
+    val pickFiles = rememberFilePicker { files -> viewModel.upload(files.take(5)) }
     val data = (state as? LoadState.Success)?.data
 
     Scaffold(
-        topBar = { AppTopBar(stringResource(R.string.ticket_details_title), navigator, showBack = showBack) },
+        topBar = { AppTopBar(stringResource(Res.string.ticket_details_title), navigator, showBack = showBack) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize().imePadding()) {
@@ -253,7 +295,8 @@ fun TicketDetailScreen(ticketId: String, navigator: Navigator, showBack: Boolean
                     busy = busy,
                     refreshing = refreshing,
                     onChangeStatus = { statusDialog = true },
-                    onAttach = { pickFiles.launch(arrayOf("*/*")) },
+                    onAttach = pickFiles,
+                    onEdit = { navigator.open(EditTicketKey(ticketId)) },
                 )
             }
         }
@@ -279,10 +322,16 @@ private fun TicketContent(
     refreshing: Boolean,
     onChangeStatus: () -> Unit,
     onAttach: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     val isStaff = viewModel.isStaff
     val timer by viewModel.timer.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var addingTodo by rememberSaveable { mutableStateOf(false) }
+    var editingTodo by remember { mutableStateOf<Todo?>(null) }
+    var deletingTodo by remember { mutableStateOf<Todo?>(null) }
+    val staff by viewModel.staff.collectAsStateWithLifecycle()
+    val staffError by viewModel.staffError.collectAsStateWithLifecycle()
     val ticket = data.ticket
     val timeline = remember(data) {
         buildList {
@@ -294,13 +343,13 @@ private fun TicketContent(
     Column(Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { viewModel.load(refresh = true) }, modifier = Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize()) {
-                item { TicketHeader(ticket, isStaff, onChangeStatus, onAttach, viewModel) }
+                item { TicketHeader(ticket, isStaff, onChangeStatus, onAttach, onEdit, viewModel) }
                 item {
                     TextTabs(
                         titles = listOf(
-                            stringResource(R.string.ticket_tab_conversation),
-                            stringResource(R.string.ticket_tab_details),
-                            stringResource(R.string.ticket_tab_tasks) + if (data.todos.isNotEmpty()) " (${data.todos.count { !it.done }})" else "",
+                            stringResource(Res.string.ticket_tab_conversation),
+                            stringResource(Res.string.ticket_tab_details),
+                            stringResource(Res.string.ticket_tab_tasks) + if (data.todos.isNotEmpty()) " (${data.todos.count { !it.done }})" else "",
                         ),
                         selected = tab,
                         onSelect = { tab = it },
@@ -308,7 +357,7 @@ private fun TicketContent(
                 }
                 when (tab) {
                     0 -> {
-                        if (timeline.isEmpty()) item { EmptyState(stringResource(R.string.ticket_no_messages), modifier = Modifier.padding(top = 16.dp)) }
+                        if (timeline.isEmpty()) item { EmptyState(stringResource(Res.string.ticket_no_messages), modifier = Modifier.padding(top = 16.dp)) }
                         else items(timeline, key = { it.key }) { TimelineItem(it) }
                         if (isStaff && ticket.status != TicketStatus.CLOSED) item {
                             val runningHere = timer?.ticketId == ticket.id
@@ -324,17 +373,28 @@ private fun TicketContent(
                             ) {
                                 Icon(Icons.Outlined.Timer, null, Modifier.size(18.dp))
                                 Text(
-                                    stringResource(if (runningHere) R.string.timer_notification_title else R.string.timer_start),
+                                    stringResource(if (runningHere) Res.string.timer_notification_title else Res.string.timer_start),
                                     Modifier.weight(1f).padding(start = 8.dp),
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
                     }
-                    1 -> item { DetailsTab(data) }
-                    else -> when {
+                    1 -> {
+                        item { DetailsTab(data) }
+                        if (isStaff) item { TimeEntriesSection(data.timeEntries, viewModel.user?.id, busy, viewModel) }
+                    }
+                    else -> {
+                        if (isStaff) item {
+                            TextButton(
+                                onClick = { viewModel.loadStaff(); addingTodo = true },
+                                enabled = !busy,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            ) { Text(stringResource(Res.string.todo_add)) }
+                        }
+                        when {
                         data.todosError != null -> item { Text(errorMessage(data.todosError), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-                        data.todos.isEmpty() -> item { EmptyState(stringResource(R.string.todo_empty), modifier = Modifier.padding(top = 16.dp)) }
+                        data.todos.isEmpty() -> item { EmptyState(stringResource(Res.string.todo_empty), modifier = Modifier.padding(top = 16.dp)) }
                         else -> items(data.todos, key = { "todo:${it.id}" }) { todo ->
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
@@ -346,7 +406,28 @@ private fun TicketContent(
                                         color = if (todo.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                                     todo.assigneeUsername?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
+                                if (isStaff) {
+                                    var menuOpen by remember { mutableStateOf(false) }
+                                    Box {
+                                        IconButton(onClick = { menuOpen = true }, enabled = !busy) {
+                                            Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(Res.string.more_actions))
+                                        }
+                                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(Res.string.todo_edit)) },
+                                                leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                                onClick = { menuOpen = false; viewModel.loadStaff(); editingTodo = todo },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(Res.string.todo_delete)) },
+                                                leadingIcon = { Icon(Icons.Outlined.Delete, null) },
+                                                onClick = { menuOpen = false; deletingTodo = todo },
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                        }
                         }
                     }
                 }
@@ -354,10 +435,88 @@ private fun TicketContent(
         }
         if (ticket.status != TicketStatus.CLOSED || isStaff) Composer(isStaff, busy, onAttach, onSend = viewModel::send)
     }
+    deletingTodo?.let { todo ->
+        AlertDialog(
+            onDismissRequest = { deletingTodo = null },
+            title = { Text(stringResource(Res.string.todo_delete)) },
+            text = { Text(stringResource(Res.string.todo_delete_confirm)) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.deleteTodo(todo) { deletingTodo = null } }, enabled = !busy) {
+                    Text(stringResource(Res.string.action_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deletingTodo = null }) { Text(stringResource(Res.string.action_cancel)) } },
+        )
+    }
+    if (addingTodo || editingTodo != null) key(editingTodo?.id) {
+        val original = editingTodo
+        var content by rememberSaveable { mutableStateOf(original?.content.orEmpty()) }
+        var assigneeQuery by rememberSaveable { mutableStateOf("") }
+        var assigneeId by rememberSaveable { mutableStateOf(original?.assigneeUserId) }
+        val closeDialog = { addingTodo = false; editingTodo = null }
+        AlertDialog(
+            onDismissRequest = closeDialog,
+            title = { Text(stringResource(if (original == null) Res.string.todo_add else Res.string.todo_edit)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = content,
+                        onValueChange = { content = it.take(2000) },
+                        label = { Text(stringResource(Res.string.todo_content)) },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = assigneeQuery,
+                        onValueChange = { assigneeQuery = it },
+                        label = { Text(stringResource(Res.string.ticket_detail_assignee)) },
+                        placeholder = { Text(stringResource(Res.string.ticket_person_search_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (staffError != null) {
+                        Text(errorMessage(staffError!!), color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = viewModel::loadStaff) { Text(stringResource(Res.string.action_retry)) }
+                    }
+                    val selected = staff.firstOrNull { it.id == assigneeId }
+                    val previousAssigneeName = original?.assigneeUsername
+                    if (assigneeId != null && selected == null && previousAssigneeName != null) {
+                        FilterChip(selected = true, onClick = { assigneeId = null }, label = { Text(previousAssigneeName) })
+                    }
+                    val matches = listOfNotNull(selected) + if (assigneeQuery.isBlank()) emptyList() else staff.filter {
+                        it.id != assigneeId && (it.displayName.contains(assigneeQuery.trim(), ignoreCase = true) || it.username.contains(assigneeQuery.trim(), ignoreCase = true))
+                    }.take(8)
+                    matches.forEach { person ->
+                        FilterChip(
+                            selected = person.id == assigneeId,
+                            onClick = { assigneeId = if (person.id == assigneeId) null else person.id },
+                            label = { Text(person.displayName) },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (original == null) viewModel.createTodo(content, assigneeId, closeDialog)
+                    else viewModel.updateTodo(original, content, assigneeId, closeDialog)
+                }, enabled = content.isNotBlank() && !busy) {
+                    Text(stringResource(Res.string.action_save))
+                }
+            },
+            dismissButton = { TextButton(onClick = closeDialog) { Text(stringResource(Res.string.action_cancel)) } },
+        )
+    }
 }
 
 @Composable
-private fun TicketHeader(ticket: TicketDetail, isStaff: Boolean, onChangeStatus: () -> Unit, onAttach: () -> Unit, viewModel: TicketDetailViewModel) {
+private fun TicketHeader(
+    ticket: TicketDetail,
+    isStaff: Boolean,
+    onChangeStatus: () -> Unit,
+    onAttach: () -> Unit,
+    onEdit: () -> Unit,
+    viewModel: TicketDetailViewModel,
+) {
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("#${ticket.ticketNumber}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -366,20 +525,25 @@ private fun TicketHeader(ticket: TicketDetail, isStaff: Boolean, onChangeStatus:
             StatusPill(ticket.status, onClick = if (isStaff) onChangeStatus else null)
             Spacer(Modifier.weight(1f))
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.more_actions)) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(Res.string.more_actions)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.ticket_add_attachments)) },
+                        text = { Text(stringResource(Res.string.ticket_add_attachments)) },
                         leadingIcon = { Icon(Icons.Outlined.AttachFile, null) },
                         onClick = { menu = false; onAttach() },
                     )
                     if (isStaff) {
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.ticket_take_over)) },
+                            text = { Text(stringResource(Res.string.ticket_edit_title)) },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                            onClick = { menu = false; onEdit() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.ticket_take_over)) },
                             leadingIcon = { Icon(Icons.Outlined.PersonAdd, null) },
                             onClick = { menu = false; viewModel.assignToMe() },
                         )
-                        DropdownMenuItem(text = { Text(stringResource(R.string.ticket_change_status)) }, onClick = { menu = false; onChangeStatus() })
+                        DropdownMenuItem(text = { Text(stringResource(Res.string.ticket_change_status)) }, onClick = { menu = false; onChangeStatus() })
                     }
                 }
             }
@@ -457,7 +621,7 @@ private fun TimelineItem(entry: TimelineEntry) {
                 if (internal) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Lock, null, Modifier.size(14.dp), tint = warning)
                     Text(
-                        stringResource(R.string.ticket_internal_label) + " · " + entry.internalType,
+                        stringResource(Res.string.ticket_internal_label) + " · " + entry.internalType,
                         Modifier.padding(start = 4.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = warning,
@@ -473,16 +637,16 @@ private fun TimelineItem(entry: TimelineEntry) {
 private fun DetailsTab(data: TicketDetailData) {
     val ticket = data.ticket
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        DetailRow(stringResource(R.string.ticket_priority)) { PriorityBadge(ticket.priority) }
-        if (ticket.status != TicketStatus.CLOSED && ticket.dueAt != null) DetailRow(stringResource(R.string.ticket_detail_due)) { DueBadge(ticket.dueAt) }
-        ticket.category?.let { DetailText(stringResource(R.string.ticket_category), it) }
-        ticket.createdByUsername?.let { DetailText(stringResource(R.string.ticket_detail_created_by), it) }
-        DetailText(stringResource(R.string.ticket_detail_created), formatDateTime(ticket.createdAt))
-        DetailText(stringResource(R.string.ticket_detail_assignee), ticket.assignedToUsername ?: stringResource(R.string.ticket_unassigned))
+        DetailRow(stringResource(Res.string.ticket_priority)) { PriorityBadge(ticket.priority) }
+        if (ticket.status != TicketStatus.CLOSED && ticket.dueAt != null) DetailRow(stringResource(Res.string.ticket_detail_due)) { DueBadge(ticket.dueAt) }
+        ticket.category?.let { DetailText(stringResource(Res.string.ticket_category), it) }
+        ticket.createdByUsername?.let { DetailText(stringResource(Res.string.ticket_detail_created_by), it) }
+        DetailText(stringResource(Res.string.ticket_detail_created), formatDateTime(ticket.createdAt))
+        DetailText(stringResource(Res.string.ticket_detail_assignee), ticket.assignedToUsername ?: stringResource(Res.string.ticket_unassigned))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Text(stringResource(R.string.ticket_tab_attachments), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(stringResource(Res.string.ticket_tab_attachments), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         if (data.attachments.isEmpty()) {
-            Text(stringResource(R.string.ticket_no_attachments), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(Res.string.ticket_no_attachments), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else data.attachments.forEach { AttachmentRow(it) }
     }
 }
@@ -521,13 +685,13 @@ private fun Composer(isStaff: Boolean, busy: Boolean, onAttach: () -> Unit, onSe
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                placeholder = { Text(stringResource(if (internal) R.string.ticket_note_hint else R.string.ticket_message_hint)) },
+                placeholder = { Text(stringResource(if (internal) Res.string.ticket_note_hint else Res.string.ticket_message_hint)) },
                 maxLines = 5,
                 shape = FieldShape,
                 colors = fieldColors(),
                 leadingIcon = {
                     IconButton(onClick = onAttach, enabled = !busy) {
-                        Icon(Icons.Outlined.AttachFile, contentDescription = stringResource(R.string.ticket_add_attachments))
+                        Icon(Icons.Outlined.AttachFile, contentDescription = stringResource(Res.string.ticket_add_attachments))
                     }
                 },
                 trailingIcon = {
@@ -535,13 +699,13 @@ private fun Composer(isStaff: Boolean, busy: Boolean, onAttach: () -> Unit, onSe
                         if (isStaff) IconButton(onClick = { internal = !internal }) {
                             Icon(
                                 if (internal) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-                                contentDescription = stringResource(R.string.ticket_internal_toggle),
+                                contentDescription = stringResource(Res.string.ticket_internal_toggle),
                                 tint = if (internal) LocalSemanticColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         IconButton(onClick = { onSend(text.trim(), internal) { text = "" } }, enabled = text.isNotBlank() && !busy) {
                             if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = stringResource(R.string.action_send))
+                            else Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = stringResource(Res.string.action_send))
                         }
                     }
                 },
@@ -554,11 +718,11 @@ private fun Composer(isStaff: Boolean, busy: Boolean, onAttach: () -> Unit, onSe
 /** "Heute, 09:15 Uhr" / "Gestern, …" wie in der Vorlage, sonst Datum mit Uhrzeit. */
 @Composable
 private fun relativeTime(raw: String?): String {
-    val zoned = parseServerTime(raw)?.atZone(ZoneId.systemDefault()) ?: return ""
-    val time = zoned.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
-    return when (zoned.toLocalDate()) {
-        LocalDate.now() -> stringResource(R.string.time_today_at, time)
-        LocalDate.now().minusDays(1) -> stringResource(R.string.time_yesterday_at, time)
+    val local = parseServerTime(raw)?.toLocal() ?: return ""
+    val time = formatLocalTime(local.time)
+    return when (local.date) {
+        today() -> stringResource(Res.string.time_today_at, time)
+        today().minus(DatePeriod(days = 1)) -> stringResource(Res.string.time_yesterday_at, time)
         else -> formatDateTime(raw)
     }
 }
@@ -568,7 +732,7 @@ private fun StatusDialog(current: String, onDismiss: () -> Unit, onSelect: (Stri
     var selected by remember { mutableStateOf(current) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.ticket_change_status)) },
+        title = { Text(stringResource(Res.string.ticket_change_status)) },
         text = {
             Column {
                 TicketStatus.ALL.forEach { status ->
@@ -579,7 +743,7 @@ private fun StatusDialog(current: String, onDismiss: () -> Unit, onSelect: (Stri
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSelect(selected) }, enabled = selected != current) { Text(stringResource(R.string.action_save)) } },
-        dismissButton = { OutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        confirmButton = { TextButton(onClick = { onSelect(selected) }, enabled = selected != current) { Text(stringResource(Res.string.action_save)) } },
+        dismissButton = { OutlinedButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) } },
     )
 }

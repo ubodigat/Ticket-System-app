@@ -1,6 +1,5 @@
 package com.ubodigat.ticketsystem.core.designsystem
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -9,8 +8,6 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,9 +16,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ubodigat.ticketsystem.core.datastore.ThemeMode
+import com.ubodigat.ticketsystem.platform.dynamicColorScheme
 
 // Farben aus Ticket-System-web app/web/css/01-tokens.css (Plan v2 §3). Primaer: Indigo/Violett wie --primary-grad.
 
@@ -81,6 +78,12 @@ private val DarkColors = darkColorScheme(
     onError = Color(0xFF450A0A),
 )
 
+/** "#RRGGBB" vom Server -> Farbe; alles andere wird ignoriert. */
+fun parseHexColor(hex: String?): Color? {
+    if (hex == null || !Regex("^#[0-9a-fA-F]{6}$").matches(hex)) return null
+    return Color(0xFF000000 or hex.substring(1).toLong(16))
+}
+
 /** Semantische Farben der Weboberflaeche (--success, --warning, --danger, --info, --wait). */
 @Immutable
 data class SemanticColors(
@@ -125,16 +128,11 @@ fun TicketTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val context = LocalContext.current
-    val baseColors: ColorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> DarkColors
-        else -> LightColors
-    }
-    val accent = accentColor?.takeIf { Regex("^#[0-9a-fA-F]{6}$").matches(it) }
-        ?.let { Color(android.graphics.Color.parseColor(it)) }
-    val colors = if ((!dynamicColor || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) && accent != null) {
+    // Material You nur, wenn gewuenscht UND vom System angeboten (Android 12+); iOS liefert immer null.
+    val dynamic = if (dynamicColor) dynamicColorScheme(dark) else null
+    val baseColors: ColorScheme = dynamic ?: if (dark) DarkColors else LightColors
+    val accent = parseHexColor(accentColor)
+    val colors = if (dynamic == null && accent != null) {
         val onAccent = if (accent.luminance() > 0.35f) Color.Black else Color.White
         val container = lerp(accent, if (dark) Color.Black else Color.White, if (dark) 0.55f else 0.78f)
         val onContainer = if (container.luminance() > 0.35f) Color.Black else Color.White

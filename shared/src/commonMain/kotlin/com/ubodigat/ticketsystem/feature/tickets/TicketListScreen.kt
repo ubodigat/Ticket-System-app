@@ -11,10 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Tune
+import com.ubodigat.ticketsystem.shared.icons.Icons
+import com.ubodigat.ticketsystem.shared.icons.outlined.Add
+import com.ubodigat.ticketsystem.shared.icons.outlined.Search
+import com.ubodigat.ticketsystem.shared.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,15 +40,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.ubodigat.ticketsystem.R
+import com.ubodigat.ticketsystem.shared.resources.*
 import com.ubodigat.ticketsystem.core.designsystem.DueBadge
 import com.ubodigat.ticketsystem.core.designsystem.EmptyState
 import com.ubodigat.ticketsystem.core.designsystem.ErrorState
@@ -56,7 +58,19 @@ import com.ubodigat.ticketsystem.core.designsystem.PriorityBadge
 import com.ubodigat.ticketsystem.core.designsystem.SkeletonList
 import com.ubodigat.ticketsystem.core.designsystem.parseServerTime
 import com.ubodigat.ticketsystem.core.designsystem.statusLabel
+import com.ubodigat.ticketsystem.core.model.Category
+import com.ubodigat.ticketsystem.core.model.Location
 import com.ubodigat.ticketsystem.core.model.TicketPriority
+import com.ubodigat.ticketsystem.core.designsystem.FormDropdown
+import com.ubodigat.ticketsystem.core.designsystem.FormSection
+import com.ubodigat.ticketsystem.core.designsystem.priorityLabel
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import com.ubodigat.ticketsystem.core.model.TicketStatus
 import com.ubodigat.ticketsystem.core.model.TicketListResponse
 import com.ubodigat.ticketsystem.core.model.TicketSummary
@@ -67,31 +81,45 @@ import com.ubodigat.ticketsystem.core.session.SessionState
 import com.ubodigat.ticketsystem.navigation.CreateTicketKey
 import com.ubodigat.ticketsystem.navigation.Navigator
 import com.ubodigat.ticketsystem.navigation.TicketDetailKey
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.Instant
-import javax.inject.Inject
+import com.ubodigat.ticketsystem.core.designsystem.now
+import kotlin.time.Duration.Companion.hours
+
+/** Zusatzfilter werden auf aktuellen Servern vor der Seitennummerierung abgefragt. */
+data class TicketExtraFilter(
+    val priority: String? = null,
+    val category: String? = null,
+    val locationId: String? = null,
+) {
+    val activeCount get() = listOfNotNull(priority, category, locationId).size
+    fun matches(t: TicketSummary) = (priority == null || t.priority == priority) &&
+        (category == null || t.category == category) && (locationId == null || t.locationId == locationId)
+}
 
 data class TicketListUiState(
     val query: String = "",
     val status: String? = null,
     val scope: String? = null,
+    val extra: TicketExtraFilter = TicketExtraFilter(),
+    val categories: List<Category> = emptyList(),
+    val locations: List<Location> = emptyList(),
     val tickets: List<TicketSummary> = emptyList(),
     val nextCursor: String? = null,
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val error: Throwable? = null,
-)
+) {
+    val visibleTickets get() = if (extra.activeCount == 0) tickets else tickets.filter(extra::matches)
+    val activeFilterCount get() = extra.activeCount + (if (status != null) 1 else 0)
+}
 
-@HiltViewModel
-class TicketListViewModel @Inject constructor(
+class TicketListViewModel(
     private val repository: TicketRepository,
     private val session: SessionManager,
 ) : ViewModel() {
@@ -112,15 +140,37 @@ class TicketListViewModel @Inject constructor(
                 if (request.scope != _state.value.scope) setScope(request.scope)
             }
         }
+        // Im Bearbeiten-Bildschirm geaenderte Tickets sofort aktualisieren.
+        viewModelScope.launch { repository.changed.collect { refresh() } }
+        // Auswahllisten fuer die Filter; Fehler blenden nur den jeweiligen Filter aus.
+        viewModelScope.launch {
+            val categories = repository.categories().getOrDefault(emptyList())
+            val locations = if (isStaff) repository.locations().getOrDefault(emptyList()) else emptyList()
+            _state.update { it.copy(categories = categories, locations = locations) }
+        }
+    }
+
+    fun setExtra(extra: TicketExtraFilter) {
+        _state.update { it.copy(extra = extra) }
+        reload()
+    }
+
+    fun resetFilters() {
+        _state.update { it.copy(extra = TicketExtraFilter(), status = null) }
+        reload()
     }
 
     private suspend fun fetch(cursor: String?, s: TicketListUiState): Result<TicketListResponse> {
+        val serverFilters = (session.state.value as? SessionState.SignedIn)?.server?.supports(com.ubodigat.ticketsystem.core.model.ServerInfo.FEATURE_TICKET_FILTERS) == true
+        val extra = if (serverFilters) s.extra else TicketExtraFilter()
+        suspend fun request(scope: String?) = repository.page(cursor, s.status, s.query, scope,
+            priority = extra.priority, category = extra.category, locationId = extra.locationId)
         if (s.scope != null && serverSupportsScope) {
-            val result = repository.page(cursor, s.status, s.query, s.scope)
+            val result = request(s.scope)
             if ((result.exceptionOrNull() as? ApiError.Server)?.status != 400) return result
             serverSupportsScope = false
         }
-        val result = repository.page(cursor, s.status, s.query, null)
+        val result = request(null)
         val scope = s.scope ?: return result
         val me = (session.state.value as? SessionState.SignedIn)?.user?.id
         return result.map { page -> page.copy(tickets = page.tickets.filter { it.matchesScope(scope, me, isStaff) }) }
@@ -180,7 +230,7 @@ class TicketListViewModel @Inject constructor(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TicketListScreen(navigator: Navigator, viewModel: TicketListViewModel = hiltViewModel()) {
+fun TicketListScreen(navigator: Navigator, viewModel: TicketListViewModel = koinViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var showFilters by remember { mutableStateOf(false) }
@@ -189,24 +239,26 @@ fun TicketListScreen(navigator: Navigator, viewModel: TicketListViewModel = hilt
 
     Scaffold(
         floatingActionButton = {
+            val label = stringResource(Res.string.ticket_new)
             ExtendedFloatingActionButton(
                 onClick = { navigator.open(CreateTicketKey()) },
+                modifier = Modifier.semantics { contentDescription = label },
                 icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                text = { Text(stringResource(R.string.ticket_new)) },
+                text = { Text(label) },
             )
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = state.scope == null, onClick = { viewModel.setScope(null) }, label = { Text(stringResource(R.string.ticket_scope_all)) })
-                FilterChip(selected = state.scope == "mine", onClick = { viewModel.setScope("mine") }, label = { Text(stringResource(R.string.ticket_scope_mine)) })
-                if (viewModel.isStaff) FilterChip(selected = state.scope == "unassigned", onClick = { viewModel.setScope("unassigned") }, label = { Text(stringResource(R.string.ticket_scope_unassigned)) })
+                FilterChip(selected = state.scope == null, onClick = { viewModel.setScope(null) }, label = { Text(stringResource(Res.string.ticket_scope_all)) })
+                FilterChip(selected = state.scope == "mine", onClick = { viewModel.setScope("mine") }, label = { Text(stringResource(Res.string.ticket_scope_mine)) })
+                if (viewModel.isStaff) FilterChip(selected = state.scope == "unassigned", onClick = { viewModel.setScope("unassigned") }, label = { Text(stringResource(Res.string.ticket_scope_unassigned)) })
             }
             OutlinedTextField(
                 value = state.query,
                 onValueChange = viewModel::setQuery,
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                placeholder = { Text(stringResource(R.string.ticket_search)) },
+                placeholder = { Text(stringResource(Res.string.ticket_search)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
@@ -215,8 +267,13 @@ fun TicketListScreen(navigator: Navigator, viewModel: TicketListViewModel = hilt
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 Icon(Icons.Outlined.Tune, contentDescription = null)
+                val count = state.activeFilterCount
                 Text(
-                    state.status?.let { statusLabel(it) } ?: stringResource(R.string.filter_all),
+                    when {
+                        count == 0 -> stringResource(Res.string.filter_all)
+                        count == 1 && state.status != null -> statusLabel(state.status!!)
+                        else -> stringResource(Res.string.ticket_filters_active, count)
+                    },
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
@@ -225,13 +282,14 @@ fun TicketListScreen(navigator: Navigator, viewModel: TicketListViewModel = hilt
                     state.loading -> SkeletonList()
                     state.error != null && state.tickets.isEmpty() && state.scope != null && (state.error as? ApiError.Server)?.status == 400 ->
                         Column(Modifier.padding(16.dp)) {
-                            Text(stringResource(R.string.ticket_scope_server_update), color = MaterialTheme.colorScheme.error)
-                            TextButton(onClick = { viewModel.setScope(null) }) { Text(stringResource(R.string.ticket_scope_all)) }
+                            Text(stringResource(Res.string.ticket_scope_server_update), color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { viewModel.setScope(null) }) { Text(stringResource(Res.string.ticket_scope_all)) }
                         }
                     state.error != null && state.tickets.isEmpty() -> ErrorState(state.error!!, onRetry = { viewModel.reload() })
-                    state.tickets.isEmpty() -> EmptyState(stringResource(R.string.ticket_empty))
+                    state.visibleTickets.isEmpty() && !state.loadingMore && state.nextCursor == null ->
+                        EmptyState(stringResource(Res.string.ticket_empty))
                     else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        items(state.tickets, key = { it.id }) { ticket ->
+                        items(state.visibleTickets, key = { it.id }) { ticket ->
                             TicketRow(ticket) { navigator.open(TicketDetailKey(ticket.id)) }
                             HorizontalDivider()
                         }
@@ -243,31 +301,67 @@ fun TicketListScreen(navigator: Navigator, viewModel: TicketListViewModel = hilt
             }
         }
     }
-    if (showFilters) {
-        AlertDialog(
-            onDismissRequest = { showFilters = false },
-            title = { Text(stringResource(R.string.ticket_filters)) },
-            text = {
-                Column {
+    if (showFilters) TicketFilterSheet(state, viewModel, onDismiss = { showFilters = false })
+}
+
+/** Status (vom Server gefiltert), Prioritaet, Kategorie und Standort; Aenderungen gelten sofort. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TicketFilterSheet(state: TicketListUiState, viewModel: TicketListViewModel, onDismiss: () -> Unit) {
+    val any = stringResource(Res.string.filter_all)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(stringResource(Res.string.ticket_filters), style = MaterialTheme.typography.titleLarge)
+            FormSection(stringResource(Res.string.device_status)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf<String?>(null).plus(TicketStatus.ALL).forEach { status ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                viewModel.setStatus(status)
-                                showFilters = false
-                            },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = state.status == status, onClick = {
-                                viewModel.setStatus(status)
-                                showFilters = false
-                            })
-                            Text(status?.let { statusLabel(it) } ?: stringResource(R.string.filter_all))
-                        }
+                        FilterChip(
+                            selected = state.status == status,
+                            onClick = { viewModel.setStatus(status) },
+                            label = { Text(status?.let { statusLabel(it) } ?: any) },
+                        )
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { showFilters = false }) { Text(stringResource(R.string.action_close)) } },
-        )
+            }
+            FormSection(stringResource(Res.string.ticket_priority)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf<String?>(null).plus(TicketPriority.ALL).forEach { priority ->
+                        FilterChip(
+                            selected = state.extra.priority == priority,
+                            onClick = { viewModel.setExtra(state.extra.copy(priority = priority)) },
+                            label = { Text(priority?.let { priorityLabel(it) } ?: any) },
+                        )
+                    }
+                }
+            }
+            if (state.categories.isNotEmpty()) FormSection(stringResource(Res.string.ticket_category)) {
+                FormDropdown(
+                    value = state.extra.category ?: any,
+                    placeholder = any,
+                    options = listOf<String?>(null) + state.categories.map { it.name },
+                    optionLabel = { it ?: any },
+                    onSelect = { viewModel.setExtra(state.extra.copy(category = it)) },
+                )
+            }
+            if (state.locations.isNotEmpty()) FormSection(stringResource(Res.string.ticket_location)) {
+                FormDropdown(
+                    value = state.locations.firstOrNull { it.id == state.extra.locationId }?.name ?: any,
+                    placeholder = any,
+                    options = listOf<Location?>(null) + state.locations,
+                    optionLabel = { it?.name ?: any },
+                    onSelect = { viewModel.setExtra(state.extra.copy(locationId = it?.id)) },
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 16.dp)) {
+                OutlinedButton(onClick = viewModel::resetFilters, enabled = state.activeFilterCount > 0, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(Res.string.filter_reset))
+                }
+                Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(Res.string.action_close)) }
+            }
+        }
     }
 }
 
@@ -287,7 +381,7 @@ fun TicketRow(ticket: TicketSummary, onClick: () -> Unit) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (ticket.priority == TicketPriority.HIGH || ticket.priority == TicketPriority.CRITICAL) PriorityBadge(ticket.priority)
                 val due = parseServerTime(ticket.dueAt)
-                if (ticket.status != TicketStatus.CLOSED && due != null && Duration.between(Instant.now(), due).toHours() <= 24) {
+                if (ticket.status != TicketStatus.CLOSED && due != null && due - now() < 25.hours) {
                     DueBadge(ticket.dueAt)
                 }
             }

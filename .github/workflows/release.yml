@@ -1,0 +1,272 @@
+name: Mobile Version Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate version and main ancestry
+        shell: bash
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Expected vMAJOR.MINOR.PATCH"; exit 1; }
+          expected=$(sed -n 's/^appVersion=//p' gradle.properties)
+          [[ "$expected" == "${VERSION#v}" ]] || { echo "::error::appVersion $expected differs from $VERSION"; exit 1; }
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::Release tag must point to a main commit"; exit 1; }
+          if [[ $(git tag --points-at HEAD | grep -Fx "$VERSION" | wc -l) -ne 1 ]]; then
+            echo "::error::Tag does not point at checked out commit"; exit 1
+          fi
+
+  android:
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Validate permanent signing secrets
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          foreach ($name in @('ANDROID_KEYSTORE_B64', 'ANDROID_RELEASE_STORE_PASSWORD', 'ANDROID_RELEASE_KEY_ALIAS', 'ANDROID_RELEASE_KEY_PASSWORD')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name secret" }
+          }
+          $keyPath = Join-Path $env:RUNNER_TEMP 'android-release.jks'
+          [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:ANDROID_KEYSTORE_B64))
+          "ANDROID_RELEASE_KEYSTORE_PATH=$keyPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Test, lint, build signed APK and AAB
+        shell: pwsh
+        env:
+          VERSION: ${{ github.ref_name }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          .\gradlew.bat :core:allTests :shared:allTests :app:lintRelease :app:assembleRelease :app:bundleRelease "-PappVersion=$($env:VERSION.Substring(1))" --no-daemon --no-configuration-cache
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify both Android signatures
+        shell: pwsh
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          $apk = 'app/build/outputs/apk/release/app-release.apk'
+          $aab = 'app/build/outputs/bundle/release/app-release.aab'
+          if (!(Test-Path $apk) -or !(Test-Path $aab)) { throw 'APK or AAB missing' }
+          $apksigner = Get-ChildItem "$env:ANDROID_HOME/build-tools/*/apksigner.bat" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          & $apksigner verify --verbose --print-certs $apk
+          if ($LASTEXITCODE -ne 0) { throw 'APK signature invalid' }
+          $bundleVerification = & jarsigner -verify -verbose -certs $aab 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $bundleVerification -notmatch 'jar verified') { throw 'AAB signature invalid or missing' }
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item $apk "release/Ticket-System-Android-$env:VERSION.apk"
+          Copy-Item $aab "release/Ticket-System-Android-$env:VERSION.aab"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signed-android
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Delete temporary keystore
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:ANDROID_RELEASE_KEYSTORE_PATH -and (Test-Path $env:ANDROID_RELEASE_KEYSTORE_PATH)) {
+            Remove-Item $env:ANDROID_RELEASE_KEYSTORE_PATH -Force
+          }
+
+  ios:
+    needs: verify
+    uses: ./.github/workflows/ios-framework.yml
+
+  security:
+    needs: verify
+    uses: ./.github/workflows/security-ci.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
+      actions: read
+
+  ios_distribution:
+    needs: [verify, ios]
+    if: vars.IOS_DISTRIBUTION_ENABLED == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Validate Apple distribution secrets
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_P12_B64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_PROFILE_B64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          for name in IOS_TEAM_ID IOS_P12_B64 IOS_P12_PASSWORD IOS_PROFILE_B64; do
+            test -n "${!name}" || { echo "::error::Missing $name secret"; exit 1; }
+          done
+      - name: Install distribution identity and profile
+        shell: bash
+        env:
+          IOS_P12_B64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_PROFILE_B64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          cert="$RUNNER_TEMP/distribution.p12"
+          profile="$RUNNER_TEMP/distribution.mobileprovision"
+          keychain="$RUNNER_TEMP/distribution.keychain-db"
+          printf '%s' "$IOS_P12_B64" | base64 -D > "$cert"
+          printf '%s' "$IOS_PROFILE_B64" | base64 -D > "$profile"
+          keychain_password=$(openssl rand -hex 24)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert" -P "$IOS_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain"
+          security list-keychain -d user -s "$keychain" login.keychain-db
+          security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
+          uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$profile" "$HOME/Library/MobileDevice/Provisioning Profiles/$uuid.mobileprovision"
+          echo "IOS_PROFILE_UUID=$uuid" >> "$GITHUB_ENV"
+          echo "IOS_KEYCHAIN_PATH=$keychain" >> "$GITHUB_ENV"
+      - name: Build signed archive and export IPA
+        shell: bash
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          bash ./gradlew writeIosVersion "-PappVersion=${VERSION#v}" --no-daemon --no-configuration-cache
+          (cd iosApp && xcodegen generate)
+          xcodebuild -project iosApp/TicketSystem.xcodeproj -scheme TicketSystem -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/TicketSystem.xcarchive" DEVELOPMENT_TEAM="$IOS_TEAM_ID" CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER="$IOS_PROFILE_UUID" CODE_SIGN_IDENTITY="Apple Distribution" archive
+          python3 - <<'PY'
+          import os, plistlib
+          options = dict(method='app-store-connect', signingStyle='manual', teamID=os.environ['IOS_TEAM_ID'],
+                         provisioningProfiles={'com.ubodigat.ticketsystem': os.environ['IOS_PROFILE_UUID']})
+          with open(os.path.join(os.environ['RUNNER_TEMP'], 'ExportOptions.plist'), 'wb') as output:
+              plistlib.dump(options, output)
+          PY
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/TicketSystem.xcarchive" -exportPath "$RUNNER_TEMP/ios-export" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          ipa=$(find "$RUNNER_TEMP/ios-export" -maxdepth 1 -name '*.ipa' -print -quit)
+          test -n "$ipa"
+          mkdir -p "$RUNNER_TEMP/ipa-verify"
+          unzip -q "$ipa" -d "$RUNNER_TEMP/ipa-verify"
+          codesign --verify --deep --strict "$RUNNER_TEMP/ipa-verify/Payload/TicketSystem.app"
+          actual_team=$(codesign -dv --verbose=4 "$RUNNER_TEMP/ipa-verify/Payload/TicketSystem.app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+          test "$actual_team" = "$IOS_TEAM_ID"
+          mkdir -p release
+          cp "$ipa" "release/Ticket-System-iOS-$VERSION.ipa"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signed-ios
+          path: release/*.ipa
+          if-no-files-found: error
+          retention-days: 7
+      - name: Delete temporary Apple identity
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "$IOS_KEYCHAIN_PATH" ]; then security delete-keychain "$IOS_KEYCHAIN_PATH" || true; fi
+          rm -f "$RUNNER_TEMP/distribution.p12" "$RUNNER_TEMP/distribution.mobileprovision" "$RUNNER_TEMP/profile.plist"
+          if [ -n "$IOS_PROFILE_UUID" ]; then rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$IOS_PROFILE_UUID.mobileprovision"; fi
+
+  publish:
+    needs: [verify, android, ios, security, ios_distribution]
+    if: always() && needs.verify.result == 'success' && needs.android.result == 'success' && needs.ios.result == 'success' && needs.security.result == 'success' && (needs.ios_distribution.result == 'success' || needs.ios_distribution.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: signed-android
+          path: release
+      - uses: actions/download-artifact@v6
+        if: needs.ios_distribution.result == 'success'
+        with:
+          name: signed-ios
+          path: release
+      - name: Verify release approval and prepare checksums and notes
+        shell: bash
+        env:
+          VERSION: ${{ github.ref_name }}
+          RELEASE_APPROVED: ${{ vars.MOBILE_PRODUCTION_APPROVED }}
+          APPROVED_VERSION: ${{ vars.MOBILE_APPROVED_VERSION }}
+          IOS_RESULT: ${{ needs.ios_distribution.result }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_APPROVED" == true && "$APPROVED_VERSION" == "$VERSION" ]] || { echo "::error::Approve this exact tag with MOBILE_PRODUCTION_APPROVED=true and MOBILE_APPROVED_VERSION=$VERSION only after acceptance"; exit 1; }
+          [[ -f "release/Ticket-System-Android-$VERSION.apk" && -f "release/Ticket-System-Android-$VERSION.aab" ]] || exit 1
+          (cd release && sha256sum Ticket-System-Android-*.apk Ticket-System-Android-*.aab > SHA256SUMS.txt)
+          if [[ "$IOS_RESULT" == success ]]; then
+            test -f "release/Ticket-System-iOS-$VERSION.ipa"
+            (cd release && sha256sum Ticket-System-iOS-*.ipa >> SHA256SUMS.txt)
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$VERSION" --jq .body > "$RUNNER_TEMP/generated-notes.md"
+          {
+            echo "# Ticket System $VERSION"
+            echo
+            echo "Quellstand: $GITHUB_SHA"
+            echo
+            echo "Android: dauerhaft signierte APK zur Direktinstallation und signiertes AAB fuer Google Play."
+            if [[ "$IOS_RESULT" == success ]]; then
+              echo "iOS: signierte IPA fuer App Store Connect/TestFlight; keine Direktinstallation aus GitHub."
+            else
+              echo "iOS: Simulator-Build und Tests bestanden. Keine installierbare IPA ohne Apple-Verteilungsberechtigung."
+            fi
+            echo
+            cat "$RUNNER_TEMP/generated-notes.md"
+          } > release/RELEASE_NOTES.md
+      - name: Publish exactly one GitHub Release
+        shell: bash
+        env:
+          VERSION: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "::error::Release $VERSION already exists; no second release will be created"
+            exit 1
+          fi
+          gh release create "$VERSION" release/* --verify-tag --title "Ticket System $VERSION" --notes-file release/RELEASE_NOTES.md

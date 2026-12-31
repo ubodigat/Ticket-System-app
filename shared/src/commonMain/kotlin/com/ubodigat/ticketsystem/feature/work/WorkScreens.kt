@@ -15,12 +15,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.DoneAll
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.Timer
+import com.ubodigat.ticketsystem.shared.icons.Icons
+import com.ubodigat.ticketsystem.platform.platformBackIcon
+import com.ubodigat.ticketsystem.shared.icons.outlined.Add
+import com.ubodigat.ticketsystem.shared.icons.outlined.DoneAll
+import com.ubodigat.ticketsystem.shared.icons.outlined.Stop
+import com.ubodigat.ticketsystem.shared.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -50,17 +50,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import kotlin.time.Duration.Companion.milliseconds
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.ubodigat.ticketsystem.R
+import com.ubodigat.ticketsystem.shared.resources.*
 import com.ubodigat.ticketsystem.core.designsystem.DueBadge
+import com.ubodigat.ticketsystem.core.designsystem.minutesLabel
 import com.ubodigat.ticketsystem.core.designsystem.EmptyState
 import com.ubodigat.ticketsystem.core.designsystem.ErrorState
 import com.ubodigat.ticketsystem.core.designsystem.LoadState
@@ -71,6 +78,7 @@ import com.ubodigat.ticketsystem.core.designsystem.formatDateTime
 import com.ubodigat.ticketsystem.core.designsystem.formatElapsed
 import com.ubodigat.ticketsystem.core.designsystem.parseServerTime
 import com.ubodigat.ticketsystem.core.model.AppNotification
+import com.ubodigat.ticketsystem.core.model.AuthUser
 import com.ubodigat.ticketsystem.core.model.TicketSummary
 import com.ubodigat.ticketsystem.core.model.Todo
 import com.ubodigat.ticketsystem.core.network.ApiError
@@ -84,8 +92,8 @@ import com.ubodigat.ticketsystem.data.WorkRepository
 import com.ubodigat.ticketsystem.navigation.Navigator
 import com.ubodigat.ticketsystem.navigation.TicketDetailKey
 import com.ubodigat.ticketsystem.navigation.TodosKey
+import com.ubodigat.ticketsystem.navigation.RecurringTodosKey
 import com.ubodigat.ticketsystem.navigation.TimeHistoryKey
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -93,11 +101,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.YearMonth
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
+import com.ubodigat.ticketsystem.core.designsystem.now
+import com.ubodigat.ticketsystem.platform.formatMonthYear
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.daysUntil
+import kotlinx.datetime.number
+import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -108,28 +120,75 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.style.TextOverflow
-import javax.inject.Inject
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.ExtendedFloatingActionButton
+import com.ubodigat.ticketsystem.core.session.SessionManager
+import com.ubodigat.ticketsystem.core.session.SessionState
+import org.jetbrains.compose.resources.StringResource
+import kotlin.time.Instant
 
 // --- Aufgaben ---
 
-@HiltViewModel
-class TodosViewModel @Inject constructor(private val work: WorkRepository) : ViewModel() {
+/** Bereiche der Aufgabenliste: eigene, von Kolleg:innen zugewiesene und Aufgaben aus Tickets. */
+enum class TodoSection(val title: StringResource) {
+    PERSONAL(Res.string.todo_section_personal),
+    ASSIGNED(Res.string.todo_section_assigned),
+    TICKETS(Res.string.todo_section_tickets),
+}
+
+internal fun Todo.section(me: String?): TodoSection = when {
+    kind == "ticket" -> TodoSection.TICKETS
+    isOwnPersonal(me) -> TodoSection.PERSONAL
+    else -> TodoSection.ASSIGNED
+}
+
+class TodosViewModel(
+    private val work: WorkRepository,
+    private val tickets: TicketRepository,
+    private val session: SessionManager,
+) : ViewModel() {
     private val _state = MutableStateFlow<LoadState<List<Todo>>>(LoadState.Loading)
     val state = _state.asStateFlow()
     private val _errors = Channel<Throwable>(Channel.BUFFERED)
     val errors = _errors.receiveAsFlow()
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing = _refreshing.asStateFlow()
+    private val _people = MutableStateFlow<List<AuthUser>>(emptyList())
+    val people = _people.asStateFlow()
+    private val _peopleError = MutableStateFlow<Throwable?>(null)
+    val peopleError = _peopleError.asStateFlow()
 
-    init { load() }
+    val currentUserId get() = (session.state.value as? SessionState.SignedIn)?.user?.id
+    val canManageRecurring get() = (session.state.value as? SessionState.SignedIn)?.user?.roleEnum?.isStaff == true
 
-    fun load() = viewModelScope.launch {
+    init {
+        load()
+        loadPeople()
+        // Aenderungen aus dem Aufgabendetail (bearbeiten, loeschen, erledigt) uebernehmen.
+        viewModelScope.launch { work.todosChanged.collect { load() } }
+    }
+
+    fun load(refresh: Boolean = false) = viewModelScope.launch {
+        if (refresh) _refreshing.value = true
         work.todos().fold(
             onSuccess = { list -> _state.value = LoadState.Success(list.sortedWith(compareBy<Todo> { it.done }.thenBy { it.dueAt ?: "9999" })) },
             onFailure = { if (_state.value !is LoadState.Success) _state.value = LoadState.Failure(it) else _errors.send(it) },
         )
+        _refreshing.value = false
     }
 
-    fun add(content: String) = viewModelScope.launch {
-        work.createTodo(content.trim()).onSuccess { load() }.onFailure { _errors.send(it) }
+    fun loadPeople() = viewModelScope.launch {
+        tickets.people().fold(
+            onSuccess = { users ->
+                _people.value = users.filter { it.roleEnum.isStaff && it.id != currentUserId }
+                _peopleError.value = null
+            },
+            onFailure = { _peopleError.value = it },
+        )
+    }
+
+    fun add(content: String, dueAt: Instant?, recipientIds: List<String>, onDone: () -> Unit) = viewModelScope.launch {
+        work.createTodo(content.trim(), dueAt, recipientIds).onSuccess { onDone(); load(refresh = true) }.onFailure { _errors.send(it) }
     }
 
     fun toggle(todo: Todo) = viewModelScope.launch {
@@ -145,7 +204,7 @@ class TodosViewModel @Inject constructor(private val work: WorkRepository) : Vie
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TodosScreen(navigator: Navigator, viewModel: TodosViewModel = hiltViewModel()) {
+fun TodosScreen(navigator: Navigator, viewModel: TodosViewModel = koinViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var error by remember { mutableStateOf<Throwable?>(null) }
@@ -154,59 +213,115 @@ fun TodosScreen(navigator: Navigator, viewModel: TodosViewModel = hiltViewModel(
         val text = errorMessage(e)
         LaunchedEffect(e) { snackbar.showSnackbar(text); error = null }
     }
-    var newTodo by rememberSaveable { mutableStateOf("") }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var doneFilter by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val people by viewModel.people.collectAsStateWithLifecycle()
+    val peopleError by viewModel.peopleError.collectAsStateWithLifecycle()
 
     Scaffold(
-        topBar = { com.ubodigat.ticketsystem.navigation.AppTopBar(stringResource(R.string.nav_todos), navigator, showBack = false) },
+        topBar = { com.ubodigat.ticketsystem.navigation.AppTopBar(stringResource(Res.string.nav_todos), navigator, showBack = false) },
         snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            val label = stringResource(Res.string.todo_new)
+            ExtendedFloatingActionButton(
+                onClick = { adding = true },
+                modifier = Modifier.semantics { contentDescription = label },
+                icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                text = { Text(label) },
+            )
+        },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                val submit = { if (newTodo.isNotBlank()) { viewModel.add(newTodo); newTodo = "" } }
-                OutlinedTextField(
-                    value = newTodo,
-                    onValueChange = { newTodo = it },
-                    placeholder = { Text(stringResource(R.string.todo_new)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = submit, enabled = newTodo.isNotBlank()) { Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.todo_add)) }
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                label = { Text(stringResource(Res.string.todo_search)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+            if (viewModel.canManageRecurring) TextButton(
+                onClick = { navigator.open(RecurringTodosKey) },
+                modifier = Modifier.padding(horizontal = 16.dp),
+            ) { Text(stringResource(Res.string.todo_recurring)) }
+            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = doneFilter == null, onClick = { doneFilter = null }, label = { Text(stringResource(Res.string.filter_all)) })
+                FilterChip(selected = doneFilter == false, onClick = { doneFilter = false }, label = { Text(stringResource(Res.string.todo_open)) })
+                FilterChip(selected = doneFilter == true, onClick = { doneFilter = true }, label = { Text(stringResource(Res.string.todo_done)) })
             }
-            PullToRefreshBox(isRefreshing = false, onRefresh = { viewModel.load() }, modifier = Modifier.fillMaxSize()) {
+            PullToRefreshBox(isRefreshing = refreshing, onRefresh = { viewModel.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
                 when (val s = state) {
                     LoadState.Loading -> SkeletonList()
                     is LoadState.Failure -> ErrorState(s.error, onRetry = { viewModel.load() })
-                    is LoadState.Success -> if (s.data.isEmpty()) EmptyState(stringResource(R.string.todo_empty)) else LazyColumn(Modifier.fillMaxSize()) {
-                        items(s.data, key = { it.id }) { todo ->
+                    is LoadState.Success -> {
+                        val matching = s.data.filter { todo ->
+                            (doneFilter == null || todo.done == doneFilter) &&
+                                (search.isBlank() || todo.content.contains(search.trim(), ignoreCase = true) ||
+                                    todo.ticketNumber?.contains(search.trim(), ignoreCase = true) == true ||
+                                    todo.ticketTitle?.contains(search.trim(), ignoreCase = true) == true)
+                        }
+                        if (matching.isEmpty()) EmptyState(stringResource(if (s.data.isEmpty()) Res.string.todo_empty else Res.string.todo_no_matches))
+                        else LazyColumn(Modifier.fillMaxSize()) {
+                        val me = viewModel.currentUserId
+                        val grouped = matching.groupBy { it.section(me) }
+                        TodoSection.entries.forEach { section ->
+                        val todos = grouped[section].orEmpty()
+                        if (todos.isEmpty()) return@forEach
+                        item(key = "section:${section.name}") {
+                            SectionTitle(stringResource(section.title) + " (${todos.count { !it.done }})")
+                        }
+                        items(todos, key = { it.id }) { todo ->
                             ListItem(
                                 modifier = Modifier.clickable { navigator.open(com.ubodigat.ticketsystem.navigation.TodoDetailKey(todo.id)) },
-                                leadingContent = { Checkbox(checked = todo.done, onCheckedChange = { viewModel.toggle(todo) }) },
-                                headlineContent = { Text(todo.content, color = if (todo.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface) },
-                                supportingContent = todo.ticketNumber?.let { { Text("#$it ${todo.ticketTitle.orEmpty()}") } },
+                                leadingContent = { Checkbox(
+                                    checked = todo.done,
+                                    onCheckedChange = { viewModel.toggle(todo) },
+                                    modifier = Modifier.semantics { contentDescription = todo.content.lineSequence().firstOrNull().orEmpty() },
+                                ) },
+                                headlineContent = {
+                                    Text(
+                                        todo.content.lineSequence().firstOrNull().orEmpty(),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (todo.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                supportingContent = todo.ticketNumber?.let { { Text("#$it ${todo.ticketTitle.orEmpty()}", maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                                 trailingContent = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (!todo.done) DueBadge(todo.dueAt)
                                         if (!todo.done) IconButton(onClick = { viewModel.startTimer(todo) }) {
-                                            Icon(Icons.Outlined.Timer, contentDescription = stringResource(R.string.timer_start))
+                                            Icon(Icons.Outlined.Timer, contentDescription = stringResource(Res.string.timer_start))
                                         }
                                     }
                                 },
                             )
                             HorizontalDivider()
                         }
+                        }
+                        item { Spacer(Modifier.height(88.dp)) } // Platz fuer den FAB
+                        }
                     }
                 }
             }
         }
     }
+    if (adding) TodoEditorDialog(
+        title = stringResource(Res.string.todo_new),
+        initialContent = "",
+        initialDue = null,
+        onDismiss = { adding = false },
+        recipients = people,
+        recipientsError = peopleError,
+        onRetryRecipients = { viewModel.loadPeople() },
+        onSave = { content, due, recipientIds -> viewModel.add(content, due, recipientIds) { adding = false } },
+    )
 }
 
 // --- Benachrichtigungen ---
 
-@HiltViewModel
-class NotificationsViewModel @Inject constructor(private val repository: NotificationRepository) : ViewModel() {
+class NotificationsViewModel(private val repository: NotificationRepository) : ViewModel() {
     private val _state = MutableStateFlow<LoadState<List<AppNotification>>>(LoadState.Loading)
     val state = _state.asStateFlow()
 
@@ -233,20 +348,20 @@ class NotificationsViewModel @Inject constructor(private val repository: Notific
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NotificationsScreen(navigator: Navigator, viewModel: NotificationsViewModel = hiltViewModel()) {
+fun NotificationsScreen(navigator: Navigator, viewModel: NotificationsViewModel = koinViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.nav_notifications)) },
+                title = { Text(stringResource(Res.string.nav_notifications)) },
                 navigationIcon = {
                     IconButton(onClick = navigator::back) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.action_back))
+                        Icon(platformBackIcon, contentDescription = stringResource(Res.string.action_back))
                     }
                 },
                 actions = {
                     IconButton(onClick = { viewModel.markAllRead() }) {
-                        Icon(Icons.Outlined.DoneAll, contentDescription = stringResource(R.string.notifications_mark_all))
+                        Icon(Icons.Outlined.DoneAll, contentDescription = stringResource(Res.string.notifications_mark_all))
                     }
                 },
             )
@@ -256,7 +371,7 @@ fun NotificationsScreen(navigator: Navigator, viewModel: NotificationsViewModel 
             when (val s = state) {
                 LoadState.Loading -> SkeletonList()
                 is LoadState.Failure -> ErrorState(s.error, onRetry = { viewModel.load() })
-                is LoadState.Success -> if (s.data.isEmpty()) EmptyState(stringResource(R.string.notifications_empty)) else LazyColumn(Modifier.fillMaxSize()) {
+                is LoadState.Success -> if (s.data.isEmpty()) EmptyState(stringResource(Res.string.notifications_empty)) else LazyColumn(Modifier.fillMaxSize()) {
                     items(s.data, key = { it.id }) { n ->
                         ListItem(
                             modifier = Modifier.clickable {
@@ -278,14 +393,17 @@ fun NotificationsScreen(navigator: Navigator, viewModel: NotificationsViewModel 
 
 // --- Zeiterfassung: app-weite Leiste (Plan v2 §3) ---
 
-@HiltViewModel
-class TimerViewModel @Inject constructor(
+class TimerViewModel(
     private val work: WorkRepository,
     private val tickets: TicketRepository,
     private val session: com.ubodigat.ticketsystem.core.session.SessionManager,
 ) : ViewModel() {
     val timer = work.timer
+    val clockOffsetMs = work.clockOffsetMs
     val postponedTimerId = work.postponedTimerId
+    val supportsPause: Boolean get() =
+        (session.state.value as? com.ubodigat.ticketsystem.core.session.SessionState.SignedIn)?.server
+            ?.supports(com.ubodigat.ticketsystem.core.model.ServerInfo.FEATURE_TIMER_PAUSE) == true
 
     /** Wie im Web: Taetigkeit ist Pflicht, ausser timeTrackingConfig.requireActivity ist ausdruecklich false. */
     val activityRequired: Boolean get() =
@@ -302,7 +420,7 @@ class TimerViewModel @Inject constructor(
         workLabel.value = null
         viewModelScope.launch {
             workLabel.value = when {
-                current.ticketId != null -> tickets.ticket(current.ticketId).getOrNull()?.let { "${it.ticketNumber} · ${it.title}" }
+                current.ticketId != null -> tickets.ticket(current.ticketId!!).getOrNull()?.let { "${it.ticketNumber} · ${it.title}" }
                 current.todoId != null -> work.todos().getOrNull()?.firstOrNull { it.id == current.todoId }?.content
                 else -> null
             }
@@ -310,10 +428,18 @@ class TimerViewModel @Inject constructor(
     }
     private val _recent = MutableStateFlow<LoadState<List<WorkTimeEntry>>>(LoadState.Loading)
     val recent = _recent.asStateFlow()
+    private val _history = MutableStateFlow<LoadState<List<WorkTimeEntry>>>(LoadState.Loading)
+    val history = _history.asStateFlow()
+    private val _historyNextCursor = MutableStateFlow<String?>(null)
+    val historyNextCursor = _historyNextCursor.asStateFlow()
+    private val _historyLoadingMore = MutableStateFlow(false)
+    val historyLoadingMore = _historyLoadingMore.asStateFlow()
+    private val _historyMoreError = MutableStateFlow<Throwable?>(null)
+    val historyMoreError = _historyMoreError.asStateFlow()
+    private var historyMonth: String? = null
+    private var historyJob: Job? = null
     private val _summary = MutableStateFlow<LoadState<WorkTimeSummary>>(LoadState.Loading)
     val summary = _summary.asStateFlow()
-    init { loadRecent(); loadSummary(YearMonth.now(ZoneOffset.UTC).toString()) }
-
     fun loadSummary(month: String) = viewModelScope.launch {
         _summary.value = LoadState.Loading
         work.summary(month).fold(
@@ -327,6 +453,43 @@ class TimerViewModel @Inject constructor(
             onSuccess = { _recent.value = LoadState.Success(it) },
             onFailure = { _recent.value = LoadState.Failure(it) },
         )
+    }
+
+    fun loadHistoryMonth(month: String) {
+        historyJob?.cancel()
+        historyMonth = month
+        _history.value = LoadState.Loading
+        _historyNextCursor.value = null
+        _historyLoadingMore.value = false
+        _historyMoreError.value = null
+        historyJob = viewModelScope.launch { fetchHistory(month, null) }
+    }
+
+    fun loadMoreHistory() {
+        val month = historyMonth ?: return
+        val cursor = _historyNextCursor.value ?: return
+        if (_historyLoadingMore.value) return
+        _historyLoadingMore.value = true
+        historyJob = viewModelScope.launch { fetchHistory(month, cursor) }
+    }
+
+    private suspend fun fetchHistory(month: String, cursor: String?) {
+        _historyLoadingMore.value = cursor != null
+        work.history(month, cursor).fold(
+            onSuccess = { page ->
+                if (historyMonth != month) return@fold
+                val previous = if (cursor == null) emptyList() else (_history.value as? LoadState.Success)?.data.orEmpty()
+                _history.value = LoadState.Success((previous + page.entries).distinctBy { it.id })
+                _historyNextCursor.value = page.nextCursor?.takeUnless { it == cursor }
+                _historyMoreError.value = null
+            },
+            onFailure = { failure ->
+                if (historyMonth != month) return@fold
+                if (cursor == null) _history.value = LoadState.Failure(failure)
+                else _historyMoreError.value = failure
+            },
+        )
+        if (historyMonth == month) _historyLoadingMore.value = false
     }
 
     private val _error = MutableStateFlow<Throwable?>(null)
@@ -352,9 +515,25 @@ class TimerViewModel @Inject constructor(
 
     fun refresh() = viewModelScope.launch {
         work.refreshTimer().onFailure { _error.value = it }
+        loadTitle(force = true)
+    }
+
+    /**
+     * Stiller Abgleich im Hintergrund der sichtbaren App: Fehler (z. B. kurz offline) erscheinen nicht als Meldung,
+     * der Titel wird nur neu geladen, wenn ein anderer Timer laeuft.
+     */
+    fun sync() = viewModelScope.launch {
+        if (work.refreshTimer().isSuccess) loadTitle(force = false)
+    }
+
+    private var titleFor: String? = null
+
+    private suspend fun loadTitle(force: Boolean) {
         val current = timer.value
+        if (!force && current?.id == titleFor) return
+        titleFor = current?.id
         currentTitle.value = when {
-            current?.ticketId != null -> tickets.ticket(current.ticketId).getOrNull()?.title
+            current?.ticketId != null -> tickets.ticket(current.ticketId!!).getOrNull()?.title
             current?.todoId != null -> work.todos().getOrNull()?.firstOrNull { it.id == current.todoId }?.content
             else -> null
         }
@@ -402,6 +581,16 @@ class TimerViewModel @Inject constructor(
         _busy.value = false
     }
 
+    fun togglePause() = viewModelScope.launch {
+        val current = timer.value ?: return@launch
+        if (current.stoppedAt != null) return@launch
+        _busy.value = true
+        _error.value = null
+        val result = if (current.isPaused) work.resume() else work.pause()
+        result.onFailure { _error.value = it; work.refreshTimer() }
+        _busy.value = false
+    }
+
     fun postpone() { timer.value?.let { work.postponeDocumentation(it.id) } }
 
     /** Gestoppten Timer mit Taetigkeit (und optionalem Loesungsschritt) abschliessen. */
@@ -409,12 +598,9 @@ class TimerViewModel @Inject constructor(
         _busy.value = true
         _error.value = null
         work.complete(request).fold(
-            onSuccess = { loadRecent(); loadSummary(YearMonth.now(ZoneOffset.UTC).toString()); onDone() },
-            onFailure = { e ->
-                _error.value = e
-                // timer_not_stopped/Konflikt: Zustand vom Server holen (wie WorkTimer.refresh() im Web).
-                if ((e as? ApiError.Server)?.status == 409) work.refreshTimer()
-            },
+            onSuccess = { loadRecent(); loadSummary(currentMonth()); onDone() },
+            // Bei 409/412 (z. B. anderswo abgeschlossen) laedt WorkRepository den aktuellen Stand selbst nach.
+            onFailure = { e -> _error.value = e },
         )
         _busy.value = false
     }
@@ -423,9 +609,11 @@ class TimerViewModel @Inject constructor(
 }
 
 @Composable
-fun TimerBar(onOpenTicket: (String) -> Unit, viewModel: TimerViewModel = hiltViewModel()) {
+fun TimerBar(onOpenTicket: (String) -> Unit, viewModel: TimerViewModel = koinViewModel()) {
     val timer by viewModel.timer.collectAsStateWithLifecycle()
+    val clockOffset by viewModel.clockOffsetMs.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.refresh() }
+    TimerSyncEffect(viewModel)
     val current = timer ?: return
     Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
         Row(
@@ -435,16 +623,16 @@ fun TimerBar(onOpenTicket: (String) -> Unit, viewModel: TimerViewModel = hiltVie
         ) {
             Icon(Icons.Outlined.Timer, null)
             Text(
-                stringResource(if (current.stoppedAt == null) R.string.timer_running else R.string.timer_stopped, elapsedText(current)),
+                stringResource(if (current.stoppedAt != null) Res.string.timer_stopped else if (current.isPaused) Res.string.timer_paused else Res.string.timer_running, elapsedText(current, clockOffset)),
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = viewModel::stopOrDocument) {
                 if (current.stoppedAt == null) {
                     Icon(Icons.Outlined.Stop, null)
-                    Text(stringResource(R.string.timer_stop), Modifier.padding(start = 4.dp))
+                    Text(stringResource(Res.string.timer_stop), Modifier.padding(start = 4.dp))
                 } else {
-                    Text(stringResource(R.string.timer_doc_title))
+                    Text(stringResource(Res.string.timer_doc_title))
                 }
             }
         }
@@ -453,15 +641,21 @@ fun TimerBar(onOpenTicket: (String) -> Unit, viewModel: TimerViewModel = hiltVie
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel()) {
+fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = koinViewModel()) {
     val timer by viewModel.timer.collectAsStateWithLifecycle()
     val recent by viewModel.recent.collectAsStateWithLifecycle()
     var showStartDialog by rememberSaveable { mutableStateOf(false) }
     var ticketQuery by rememberSaveable { mutableStateOf("") }
     val error by viewModel.error.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    LaunchedEffect(Unit) {
+        viewModel.refresh()
+        viewModel.loadRecent()
+        viewModel.loadSummary(currentMonth())
+    }
+    TimerSyncEffect(viewModel)
     val title by viewModel.currentTitle.collectAsStateWithLifecycle()
     val summary by viewModel.summary.collectAsStateWithLifecycle()
+    val clockOffset by viewModel.clockOffsetMs.collectAsStateWithLifecycle()
     Scaffold { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
@@ -476,18 +670,23 @@ fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel(
                     shape = RoundedCornerShape(20.dp),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.timer_current), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(Res.string.timer_current), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (current == null) {
-                            Text(stringResource(R.string.timer_idle), style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(Res.string.timer_idle), style = MaterialTheme.typography.titleMedium)
                             Button(onClick = { viewModel.loadStartOptions(); showStartDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.timer_start))
+                                Text(stringResource(Res.string.timer_start))
                             }
                         } else {
-                            Text(title ?: stringResource(R.string.nav_timer), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text(elapsedText(current), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Text(title ?: stringResource(Res.string.nav_timer), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(elapsedText(current, clockOffset), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                             current.ticketId?.let { ticketId ->
                                 TextButton(onClick = { navigator.open(TicketDetailKey(ticketId)) }) {
-                                    Text(stringResource(R.string.timer_open_ticket))
+                                    Text(stringResource(Res.string.timer_open_ticket))
+                                }
+                            }
+                            if (current.stoppedAt == null && viewModel.supportsPause) {
+                                TextButton(onClick = viewModel::togglePause, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(if (current.isPaused) Res.string.timer_resume else Res.string.timer_pause))
                                 }
                             }
                             Button(
@@ -496,9 +695,9 @@ fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel(
                             ) {
                                 if (current.stoppedAt == null) {
                                     Icon(Icons.Outlined.Stop, null)
-                                    Text(stringResource(R.string.timer_stop), Modifier.padding(start = 8.dp))
+                                    Text(stringResource(Res.string.timer_stop), Modifier.padding(start = 8.dp))
                                 } else {
-                                    Text(stringResource(R.string.timer_doc_title))
+                                    Text(stringResource(Res.string.timer_doc_title))
                                 }
                             }
                         }
@@ -509,18 +708,18 @@ fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel(
                 is LoadState.Success -> item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.timer_today), style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(Res.string.timer_today), style = MaterialTheme.typography.labelMedium)
                             Text(minutesLabel(s.data.todayMinutes), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.timer_week), style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(Res.string.timer_week), style = MaterialTheme.typography.labelMedium)
                             Text(minutesLabel(s.data.weekMinutes), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
                 is LoadState.Failure -> item {
                     if ((s.error as? ApiError.Server)?.status == 404) {
-                        Text(stringResource(R.string.timer_history_server_update), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(Res.string.timer_history_server_update), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 LoadState.Loading -> Unit
@@ -528,22 +727,22 @@ fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel(
             item {
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.timer_recent), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { navigator.open(TimeHistoryKey) }) { Text(stringResource(R.string.home_view_all)) }
+                    Text(stringResource(Res.string.timer_recent), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { navigator.open(TimeHistoryKey) }) { Text(stringResource(Res.string.home_view_all)) }
                 }
             }
             when (val entries = recent) {
-                LoadState.Loading -> item { Text(stringResource(R.string.loading)) }
+                LoadState.Loading -> item { Text(stringResource(Res.string.loading)) }
                 is LoadState.Failure -> item {
                     val missingServerUpdate = (entries.error as? ApiError.Server)?.status == 404
                     Text(
-                        if (missingServerUpdate) stringResource(R.string.timer_history_server_update) else errorMessage(entries.error),
+                        if (missingServerUpdate) stringResource(Res.string.timer_history_server_update) else errorMessage(entries.error),
                         color = MaterialTheme.colorScheme.error,
                     )
-                    TextButton(onClick = viewModel::loadRecent) { Text(stringResource(R.string.action_retry)) }
+                    TextButton(onClick = viewModel::loadRecent) { Text(stringResource(Res.string.action_retry)) }
                 }
                 is LoadState.Success -> if (entries.data.isEmpty()) {
-                    item { Text(stringResource(R.string.timer_no_entries)) }
+                    item { Text(stringResource(Res.string.timer_no_entries)) }
                 } else {
                     items(entries.data, key = { it.id }) { entry ->
                         ListItem(
@@ -551,7 +750,7 @@ fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel(
                                 entry.ticketId?.let { navigator.open(TicketDetailKey(it)) }
                                     ?: entry.todoId?.let { navigator.open(TodosKey) }
                             },
-                            headlineContent = { Text(entry.activity.ifBlank { stringResource(R.string.timer_activity) }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            headlineContent = { Text(entry.activity.ifBlank { stringResource(Res.string.timer_activity) }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(formatDateTime(entry.createdAt)) },
                             trailingContent = { Text(minutesLabel(entry.minutes), fontWeight = FontWeight.SemiBold) },
                         )
@@ -567,15 +766,15 @@ fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel(
         val busy by viewModel.busy.collectAsStateWithLifecycle()
         AlertDialog(
             onDismissRequest = { showStartDialog = false },
-            title = { Text(stringResource(R.string.timer_choose_work)) },
+            title = { Text(stringResource(Res.string.timer_choose_work)) },
             text = {
                 Column {
-                    if (busy) Text(stringResource(R.string.loading))
+                    if (busy) Text(stringResource(Res.string.loading))
                     error?.let { Text(errorMessage(it), color = MaterialTheme.colorScheme.error) }
                     OutlinedTextField(
                         value = ticketQuery,
                         onValueChange = { ticketQuery = it; viewModel.searchTickets(it) },
-                        label = { Text(stringResource(R.string.ticket_search)) },
+                        label = { Text(stringResource(Res.string.ticket_search)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -584,7 +783,7 @@ fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel(
                             ListItem(
                                 modifier = Modifier.clickable(enabled = !busy) { viewModel.startTodo(todo.id) },
                                 headlineContent = { Text(todo.content) },
-                                supportingContent = { Text(stringResource(R.string.nav_todos)) },
+                                supportingContent = { Text(stringResource(Res.string.nav_todos)) },
                             )
                         }
                         items(ticketOptions, key = { "ticket:${it.id}" }) { ticket ->
@@ -597,26 +796,25 @@ fun TimerScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showStartDialog = false }) { Text(stringResource(R.string.action_close)) } },
+            confirmButton = { TextButton(onClick = { showStartDialog = false }) { Text(stringResource(Res.string.action_close)) } },
         )
     }
 }
 
-private fun minutesLabel(minutes: Int): String =
-    if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TimeHistoryScreen(navigator: Navigator, viewModel: TimerViewModel = hiltViewModel()) {
-    var month by rememberSaveable { mutableStateOf(YearMonth.now(ZoneOffset.UTC).toString()) }
+fun TimeHistoryScreen(navigator: Navigator, viewModel: TimerViewModel = koinViewModel()) {
+    var month by rememberSaveable { mutableStateOf(currentMonth()) }
     val summary by viewModel.summary.collectAsStateWithLifecycle()
-    val recent by viewModel.recent.collectAsStateWithLifecycle()
-    LaunchedEffect(month) { viewModel.loadSummary(month) }
-    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val history by viewModel.history.collectAsStateWithLifecycle()
+    val nextCursor by viewModel.historyNextCursor.collectAsStateWithLifecycle()
+    val loadingMore by viewModel.historyLoadingMore.collectAsStateWithLifecycle()
+    val moreError by viewModel.historyMoreError.collectAsStateWithLifecycle()
+    LaunchedEffect(month) { viewModel.loadSummary(month); viewModel.loadHistoryMonth(month) }
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text(stringResource(R.string.timer_history_title)) },
-            navigationIcon = { IconButton(onClick = navigator::back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.action_back)) } },
+            title = { Text(stringResource(Res.string.timer_history_title)) },
+            navigationIcon = { IconButton(onClick = navigator::back) { Icon(platformBackIcon, stringResource(Res.string.action_back)) } },
         )
     }) { padding ->
         LazyColumn(
@@ -626,32 +824,32 @@ fun TimeHistoryScreen(navigator: Navigator, viewModel: TimerViewModel = hiltView
         ) {
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { month = YearMonth.parse(month).minusMonths(1).toString() }) { Text("‹") }
+                    TextButton(onClick = { month = shiftMonth(month, -1) }) { Text("‹") }
                     Text(
-                        YearMonth.parse(month).format(DateTimeFormatter.ofPattern("LLLL yyyy", locale)),
+                        monthTitle(month),
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                     TextButton(
-                        onClick = { month = YearMonth.parse(month).plusMonths(1).toString() },
-                        enabled = YearMonth.parse(month) < YearMonth.now(ZoneOffset.UTC),
+                        onClick = { month = shiftMonth(month, 1) },
+                        enabled = month < currentMonth(),
                     ) { Text("›") }
                 }
             }
             when (val s = summary) {
-                LoadState.Loading -> item { Text(stringResource(R.string.loading)) }
+                LoadState.Loading -> item { Text(stringResource(Res.string.loading)) }
                 is LoadState.Failure -> item { Text(
-                    if ((s.error as? ApiError.Server)?.status == 404) stringResource(R.string.timer_history_server_update) else errorMessage(s.error),
+                    if ((s.error as? ApiError.Server)?.status == 404) stringResource(Res.string.timer_history_server_update) else errorMessage(s.error),
                     color = MaterialTheme.colorScheme.error,
                 ) }
                 is LoadState.Success -> item {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                            Text(stringResource(R.string.timer_month_total), style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(Res.string.timer_month_total), style = MaterialTheme.typography.labelMedium)
                             Text(minutesLabel(s.data.monthMinutes), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                             val values = s.data.dailyMinutes.associate { it.day to it.minutes }
-                            val days = YearMonth.parse(month).lengthOfMonth()
+                            val days = daysInMonth(month)
                             val maximum = (values.values.maxOrNull() ?: 0).coerceAtLeast(1)
                             val color = MaterialTheme.colorScheme.primary
                             Canvas(Modifier.fillMaxWidth().height(80.dp).padding(top = 12.dp)) {
@@ -671,21 +869,33 @@ fun TimeHistoryScreen(navigator: Navigator, viewModel: TimerViewModel = hiltView
             }
             item {
                 HorizontalDivider()
-                Text(stringResource(R.string.timer_recent), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(stringResource(Res.string.timer_recent), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
-            when (val entries = recent) {
-                LoadState.Loading -> item { Text(stringResource(R.string.loading)) }
-                is LoadState.Failure -> Unit
+            when (val entries = history) {
+                LoadState.Loading -> item { Text(stringResource(Res.string.loading)) }
+                is LoadState.Failure -> item {
+                    Text(
+                        if ((entries.error as? ApiError.Server)?.status == 404) stringResource(Res.string.timer_history_server_update)
+                        else errorMessage(entries.error),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = { viewModel.loadHistoryMonth(month) }) { Text(stringResource(Res.string.action_retry)) }
+                }
                 is LoadState.Success -> {
-                    val filtered = entries.data.filter { it.createdAt?.startsWith(month) == true }
-                    if (filtered.isEmpty()) item { Text(stringResource(R.string.timer_no_entries)) }
-                    else items(filtered, key = { it.id }) { entry ->
+                    if (entries.data.isEmpty()) item { Text(stringResource(Res.string.timer_no_entries)) }
+                    else items(entries.data, key = { it.id }) { entry ->
                         ListItem(
-                            headlineContent = { Text(entry.activity.ifBlank { stringResource(R.string.timer_activity) }) },
+                            headlineContent = { Text(entry.activity.ifBlank { stringResource(Res.string.timer_activity) }) },
                             supportingContent = { Text(formatDateTime(entry.createdAt)) },
                             trailingContent = { Text(minutesLabel(entry.minutes)) },
                         )
                         HorizontalDivider()
+                    }
+                    if (nextCursor != null) item {
+                        moreError?.let { Text(errorMessage(it), color = MaterialTheme.colorScheme.error) }
+                        TextButton(onClick = viewModel::loadMoreHistory, enabled = !loadingMore) {
+                            Text(stringResource(if (loadingMore) Res.string.loading else Res.string.timer_load_more))
+                        }
                     }
                 }
             }
@@ -693,14 +903,76 @@ fun TimeHistoryScreen(navigator: Navigator, viewModel: TimerViewModel = hiltView
     }
 }
 
+/** Abstand des stillen Timer-Abgleichs im Vordergrund; ohne Push die einzige Quelle fuer Aenderungen anderer Geraete. */
+private const val TIMER_SYNC_INTERVAL_MS = 60_000L
+
+/**
+ * Abgleich mit anderen Geraeten, solange die App sichtbar ist. Die Abfrage ist bedingt: Unveraendert antwortet der
+ * Server mit 304 ohne Inhalt. Beim Zurueckkehren in den Vordergrund wird sofort abgeglichen.
+ */
 @Composable
-private fun elapsedText(timer: WorkTimer): String {
-    val start = parseServerTime(timer.startedAt) ?: return ""
-    val end = parseServerTime(timer.stoppedAt)
-    val now by produceState(Instant.now(), end) {
-        while (end == null) { delay(1_000); value = Instant.now() }
+private fun TimerSyncEffect(viewModel: TimerViewModel) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        var first = true
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (!first) viewModel.sync()
+            first = false
+            while (true) {
+                delay(TIMER_SYNC_INTERVAL_MS)
+                viewModel.sync()
+            }
+        }
     }
-    return formatElapsed(start, end ?: now)
+}
+
+/** [clockOffsetMs]: Serveruhr minus Geraeteuhr (WorkRepository.clockOffsetMs) -- die Dauer folgt der Serverzeit. */
+@Composable
+private fun elapsedText(timer: WorkTimer, clockOffsetMs: Long = 0): String {
+    val fixedEnd = parseServerTime(timer.stoppedAt ?: timer.pausedAt)
+    val serverNow = { now() + clockOffsetMs.milliseconds }
+    val now by produceState(serverNow(), fixedEnd, clockOffsetMs) {
+        while (fixedEnd == null) { delay(1_000); value = serverNow() }
+    }
+    return timerElapsedText(timer, now)
+}
+
+internal fun timerElapsedText(timer: WorkTimer, at: Instant): String {
+    val start = parseServerTime(timer.startedAt) ?: return ""
+    val end = parseServerTime(timer.stoppedAt ?: timer.pausedAt) ?: at
+    val effectiveStart = start + timer.pausedMs.coerceAtLeast(0).milliseconds
+    return formatElapsed(if (effectiveStart > end) end else effectiveStart, end)
 }
 
 // Abschlussdialog "Taetigkeit dokumentieren": siehe DocumentActivityDialog.kt
+
+// Monate als "yyyy-MM" (Format der Server-Zusammenfassung, UTC wie im Web).
+
+internal fun currentMonth(): String {
+    val date = now().toLocalDateTime(TimeZone.UTC).date
+    return monthKey(date.year, date.month.number)
+}
+
+private fun monthKey(year: Int, month: Int) = "$year-${month.toString().padStart(2, '0')}"
+
+private fun parseMonth(month: String): Pair<Int, Int> {
+    val (year, number) = month.split('-').map { it.toInt() }
+    return year to number
+}
+
+internal fun shiftMonth(month: String, delta: Int): String {
+    val (year, number) = parseMonth(month)
+    val index = year * 12 + (number - 1) + delta
+    return monthKey(index / 12, index % 12 + 1)
+}
+
+internal fun daysInMonth(month: String): Int {
+    val (year, number) = parseMonth(month)
+    val first = LocalDate(year, number, 1)
+    return first.daysUntil(first.plus(DatePeriod(months = 1)))
+}
+
+private fun monthTitle(month: String): String {
+    val (year, number) = parseMonth(month)
+    return formatMonthYear(year, number)
+}

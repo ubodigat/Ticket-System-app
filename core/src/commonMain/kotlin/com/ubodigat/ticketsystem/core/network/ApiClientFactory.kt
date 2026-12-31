@@ -1,40 +1,39 @@
 package com.ubodigat.ticketsystem.core.network
 
-import com.ubodigat.ticketsystem.BuildConfig
 import com.ubodigat.ticketsystem.core.model.PublicSettings
 import com.ubodigat.ticketsystem.core.model.ServerProfile
-import com.ubodigat.ticketsystem.core.security.SecureStorage
-import android.util.Log
-import okhttp3.Call
-import okhttp3.ConnectionSpec
-import okhttp3.EventListener
-import okhttp3.Protocol
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Proxy
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.TlsVersion
-import retrofit2.Retrofit
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import java.security.cert.X509Certificate
-import java.util.concurrent.TimeUnit
-import javax.inject.Inject
-import javax.inject.Singleton
+import com.ubodigat.ticketsystem.core.platform.AppInfo
+import com.ubodigat.ticketsystem.core.platform.HttpEngineFactory
+import com.ubodigat.ticketsystem.core.platform.SecretStore
+import com.ubodigat.ticketsystem.core.platform.ServerCertificate
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpResponseValidator
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.Url
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Alles, was zu einem Serverprofil gehoert: eigener HTTP-Client, eigener Cookie-Speicher, eigener Pin. */
 class ApiClient(
     val profile: ServerProfile,
     val api: TicketApi,
-    val cookies: ProfileCookieJar,
-)
+    val cookies: SecureCookiesStorage,
+    internal val http: HttpClient,
+) {
+    val baseUrl: Url get() = Url(profile.baseUrl)
+}
 
 /** Ergebnis des Verbindungstests beim Hinzufuegen eines Servers. */
 sealed interface ProbeResult {
     data class Ok(val baseUrl: String, val settings: PublicSettings) : ProbeResult
-    /** Zertifikat ist dem System unbekannt (z. B. selbst signiert). Fingerabdruck zum Abgleich anzeigen. */
+    /** Systemvertrauen fehlgeschlagen; Fingerabdruck nur zur Diagnose, niemals als Vertrauensersatz. */
     data class UntrustedCertificate(val baseUrl: String, val fingerprint: String, val subject: String) : ProbeResult
     data class Failed(val error: ApiError) : ProbeResult
     data object InvalidUrl : ProbeResult
@@ -42,115 +41,133 @@ sealed interface ProbeResult {
     data object NotTicketSystem : ProbeResult
 }
 
-@Singleton
-class ApiClientFactory @Inject constructor(
-    private val storage: SecureStorage,
+/**
+ * Erzeugt und verwaltet die API-Clients je Serverprofil. Ein Profil = eigener Cookie-Speicher (verschluesselt),
+ * eigener Pin, eigene Verbindung. Plattformspezifisch ist nur die [HttpEngineFactory] (TLS/Pinning).
+ */
+class ApiClientFactory(
+    private val store: SecretStore,
+    private val engines: HttpEngineFactory,
+    private val appInfo: AppInfo,
 ) {
+    private val lock = Mutex()
     private val clients = mutableMapOf<String, ApiClient>()
 
-    @Synchronized
-    fun clientFor(profile: ServerProfile): ApiClient {
+    suspend fun clientFor(profile: ServerProfile): ApiClient = lock.withLock {
         clients[profile.id]?.takeIf { it.profile == profile }?.let { return it }
-        val jar = ProfileCookieJar(profile.id, storage)
-        val http = baseHttpClient(profile.certPin)
-            .cookieJar(jar)
-            .addInterceptor(CsrfInterceptor(jar))
-            .build()
-        return ApiClient(profile, retrofit(profile.baseUrl, http).create(TicketApi::class.java), jar)
-            .also { clients[profile.id] = it }
+        clients.remove(profile.id)?.http?.close()
+        val cookies = SecureCookiesStorage(profile.id, store)
+        val http = createHttpClient(engines.create(profile.certPin), appInfo, cookies)
+        ApiClient(profile, TicketApi(http, profile.baseUrl), cookies, http).also { clients[profile.id] = it }
     }
 
-    @Synchronized
-    fun forget(profileId: String) {
-        clients.remove(profileId)
+    suspend fun forget(profileId: String) = lock.withLock {
+        clients.remove(profileId)?.http?.close()
     }
 
-    /** Verbindungstest: Erreichbarkeit -> TLS -> ist es ein Ticket-System? (Plan v2 §6) */
+    /** Verbindungstest: Erreichbarkeit -> TLS -> ist es ein Ticket-System? */
     suspend fun probe(rawUrl: String, pin: String? = null): ProbeResult {
         val baseUrl = normalizeBaseUrl(rawUrl) ?: return ProbeResult.InvalidUrl
-        var chain: Array<X509Certificate>? = null
-        // Gesamtzeit begrenzen: der Verbindungstest darf nie endlos laden.
-        val http = baseHttpClient(pin) { chain = it }.callTimeout(30, TimeUnit.SECONDS).build()
-        val api = retrofit(baseUrl, http).create(TicketApi::class.java)
-        return apiCall { api.publicSettings() }.fold(
-            onSuccess = { settings -> ProbeResult.Ok(baseUrl, settings) },
-            onFailure = { error ->
-                if (BuildConfig.DEBUG) Log.w(TAG, "probe $baseUrl failed", error)
-                val leaf = chain?.firstOrNull()
-                when {
-                    error is ApiError.Certificate && leaf != null ->
-                        ProbeResult.UntrustedCertificate(baseUrl, leaf.sha256Fingerprint(), leaf.subjectX500Principal.name)
-                    error is ApiError.Server && error.status == 404 -> ProbeResult.NotTicketSystem
-                    // HTML statt JSON: Adresse zeigt auf einen anderen Webserver.
-                    error is ApiError.Unexpected -> ProbeResult.NotTicketSystem
-                    else -> ProbeResult.Failed(error as? ApiError ?: error.toApiError())
-                }
-            },
-        )
+        var certificate: ServerCertificate? = null
+        val http = createHttpClient(engines.create(pin) { certificate = it }, appInfo, cookies = null, totalTimeoutMs = 30_000)
+        return try {
+            apiCall { TicketApi(http, baseUrl).publicSettings() }.fold(
+                onSuccess = { settings -> ProbeResult.Ok(baseUrl, settings) },
+                onFailure = { error ->
+                    val cert = certificate
+                    when {
+                        error is ApiError.Certificate && cert != null ->
+                            ProbeResult.UntrustedCertificate(baseUrl, cert.sha256Fingerprint, cert.subject)
+                        error is ApiError.Server && error.status == 404 -> ProbeResult.NotTicketSystem
+                        // HTML statt JSON: Adresse zeigt auf einen anderen Webserver.
+                        error is ApiError.Unexpected -> ProbeResult.NotTicketSystem
+                        else -> ProbeResult.Failed(error as? ApiError ?: error.toApiError())
+                    }
+                },
+            )
+        } finally {
+            http.close()
+        }
     }
-
-    private fun baseHttpClient(pin: String?, onChain: ((Array<X509Certificate>) -> Unit)? = null): OkHttpClient.Builder {
-        val trustManager = PinningTrustManager(PinningTrustManager.systemTrustManager(), pin, onChain)
-        return OkHttpClient.Builder()
-            .sslSocketFactory(PinningTrustManager.socketFactory(trustManager), trustManager)
-            // Der Server spricht nur TLS 1.3 (PRD S-10).
-            .connectionSpecs(listOf(ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS).tlsVersions(TlsVersion.TLS_1_3).build()))
-            .followRedirects(false)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
-            .apply { if (BuildConfig.DEBUG) eventListener(DebugEventListener) }
-            .addInterceptor { chain ->
-                chain.proceed(
-                    chain.request().newBuilder()
-                        .header("User-Agent", "ubodigat-Ticket-App/${BuildConfig.VERSION_NAME} (Android)")
-                        .header("Accept", "application/json")
-                        .build(),
-                )
-            }
-    }
-
-    private fun retrofit(baseUrl: String, http: OkHttpClient): Retrofit = Retrofit.Builder()
-        .baseUrl(baseUrl.toHttpUrl())
-        .client(http)
-        .addConverterFactory(AppJson.asConverterFactory("application/json".toMediaType()))
-        .build()
 
     companion object {
-        private const val TAG = "TicketNet"
-
         /**
          * Immer HTTPS: "https://" wird ergaenzt, ein eingegebenes "http://" wird zu "https://" (die App spricht nie
          * unverschluesselt). Pfad wird auf "/" gekuerzt, weil der Server immer im Wurzelverzeichnis laeuft.
          */
         fun normalizeBaseUrl(raw: String): String? {
-            val host = stripScheme(raw).trim().removeSuffix("/")
-            if (host.isEmpty() || "://" in host) return null
-            val url = "https://$host".toHttpUrlOrNull() ?: return null
-            return url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString()
+            val rest = stripScheme(raw).trim()
+            if (rest.isEmpty() || "://" in rest) return null
+            val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+            if (authority.isEmpty() || '@' in authority) return null
+            val (host, port) = splitHostPort(authority) ?: return null
+            if (!isValidHost(host)) return null
+            val portPart = if (port == null || port == 443) "" else ":$port"
+            return "https://${host.lowercase()}$portPart/"
         }
 
         /** Entfernt ein vorangestelltes "https://" oder "http://" (z. B. beim Einfuegen aus dem Browser). */
         fun stripScheme(raw: String): String = raw.trim().replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+
+        private fun splitHostPort(authority: String): Pair<String, Int?>? {
+            if (authority.startsWith("[")) {
+                val end = authority.indexOf(']').takeIf { it > 0 } ?: return null
+                val host = authority.substring(0, end + 1)
+                val rest = authority.substring(end + 1)
+                if (rest.isEmpty()) return host to null
+                if (!rest.startsWith(":")) return null
+                return rest.drop(1).toIntOrNull()?.takeIf { it in 1..65535 }?.let { host to it }
+            }
+            val parts = authority.split(':')
+            return when (parts.size) {
+                1 -> parts[0] to null
+                2 -> parts[1].toIntOrNull()?.takeIf { it in 1..65535 }?.let { parts[0] to it }
+                else -> null
+            }
+        }
+
+        private fun isValidHost(host: String): Boolean {
+            if (host.startsWith("[")) return Regex("^\\[[0-9A-Fa-f:.]+]$").matches(host)
+            if (host.length > 253) return false
+            val labels = host.split('.')
+            return labels.all { Regex("^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$").matches(it) }
+        }
     }
 }
 
-/** Nur Debug-Builds: Verbindungsablauf im Logcat (Tag "TicketNet"). Keine Header, Cookies oder Inhalte. */
-private object DebugEventListener : EventListener() {
-    private const val TAG = "TicketNet"
-    private fun log(call: Call, msg: String) {
-        Log.d(TAG, "${call.request().url.host}${call.request().url.encodedPath}: $msg")
+/**
+ * Gemeinsame Ktor-Konfiguration: JSON, keine Weiterleitungen (Schutz vor Umleitung auf fremde Hosts mit Cookies),
+ * feste Zeitgrenzen, CSRF-Token und einheitliche Fehlerumwandlung in [ApiError].
+ */
+internal fun createHttpClient(
+    engine: HttpClientEngine,
+    appInfo: AppInfo,
+    cookies: SecureCookiesStorage?,
+    totalTimeoutMs: Long? = null,
+): HttpClient = HttpClient(engine) {
+    expectSuccess = false
+    followRedirects = false
+    install(ContentNegotiation) { json(AppJson) }
+    install(HttpTimeout) {
+        connectTimeoutMillis = 15_000
+        socketTimeoutMillis = 60_000
+        requestTimeoutMillis = totalTimeoutMs
     }
-
-    override fun callStart(call: Call) = log(call, "start")
-    override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<java.net.InetAddress>) =
-        log(call, "dns -> ${inetAddressList.joinToString()}")
-    override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) = log(call, "connect $inetSocketAddress")
-    override fun secureConnectEnd(call: Call, handshake: okhttp3.Handshake?) =
-        log(call, "tls ${handshake?.tlsVersion} ${handshake?.cipherSuite}")
-    override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) =
-        log(call, "connect failed $inetSocketAddress: $ioe")
-    override fun responseHeadersEnd(call: Call, response: okhttp3.Response) = log(call, "http ${response.code}")
-    override fun callEnd(call: Call) = log(call, "end")
-    override fun callFailed(call: Call, ioe: IOException) = log(call, "failed: $ioe")
+    if (cookies != null) {
+        install(HttpCookies) { storage = cookies }
+        install(csrfPlugin(cookies))
+    }
+    defaultRequest {
+        headers.append(HttpHeaders.UserAgent, "ubodigat-Ticket-App/${appInfo.version} (${appInfo.platform})")
+        headers.append(HttpHeaders.Accept, "application/json")
+    }
+    HttpResponseValidator {
+        validateResponse { response ->
+            val status = response.status.value
+            if (status >= 300) {
+                val body = runCatching { response.bodyAsText() }.getOrNull()?.take(4096)
+                throw httpError(status, body, response.headers[HttpHeaders.RetryAfter])
+            }
+        }
+    }
 }

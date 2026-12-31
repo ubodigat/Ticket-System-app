@@ -88,8 +88,41 @@ data class StartUploadRequest(
 @Serializable
 data class StartUploadResponse(val id: String, @SerialName("chunk_bytes") val chunkBytes: Int)
 
+/** Teilaufgabe eines Tickets (routes/tickets/work.ts createTodoSchema). */
 @Serializable
-data class CreateTodoRequest(val content: String)
+data class CreateTicketTodoRequest(
+    val content: String,
+    @SerialName("assignee_user_id") val assigneeUserId: String? = null,
+)
+
+/** Persoenliche Aufgabe (routes/todos.ts createAdminTodoSchema); due_at als ISO-Zeitpunkt. */
+@Serializable
+data class CreateTodoRequest(
+    val content: String,
+    @SerialName("due_at") val dueAt: String? = null,
+    @SerialName("recipient_ids") val recipientIds: List<String> = emptyList(),
+)
+
+/** Manuelle Zeitbuchung (routes/tickets/work.ts): 1..1440 Minuten, Notiz bis 512 Zeichen. */
+@Serializable
+data class AddTimeEntryRequest(
+    val minutes: Int,
+    val note: String? = null,
+    @SerialName("started_at") val startedAt: String? = null,
+)
+
+@Serializable
+data class CreateRecurringTodoRequest(
+    val content: String,
+    @SerialName("recipient_ids") val recipientIds: List<String> = emptyList(),
+    @SerialName("interval_unit") val intervalUnit: String,
+    @SerialName("interval_count") val intervalCount: Int,
+    @SerialName("next_run_at") val nextRunAt: String,
+    @SerialName("due_after_hours") val dueAfterHours: Int? = null,
+)
+
+@Serializable
+data class CreatedResponse(val id: String)
 
 @Serializable
 data class StartTimerRequest(val ticketId: String? = null, val todoId: String? = null)

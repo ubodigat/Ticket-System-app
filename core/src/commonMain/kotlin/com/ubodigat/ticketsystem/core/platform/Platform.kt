@@ -27,8 +27,8 @@ data class ServerCertificate(val sha256Fingerprint: String, val subject: String)
 
 /**
  * Erzeugt die HTTP-Engine je Serverprofil: nur TLS 1.3, Systemvertrauen (inkl. per MDM installierter Firmen-CAs) und
- * – nur wenn bestaetigt – zusaetzlich genau ein per SHA-256 gepinntes Zertifikat. Es gibt keinen Weg, die Pruefung
- * abzuschalten. [onCertificate] liefert das Serverzertifikat (auch bei Fehlschlag) fuer den Fingerabdruck-Dialog.
+ * optional zusaetzlich einen SHA-256-Pin. Ein Pin ersetzt weder CA-Vertrauen noch Hostnamenpruefung.
+ * [onCertificate] liefert das Serverzertifikat auch bei Fehlschlag nur fuer Diagnose und Administration.
  */
 interface HttpEngineFactory {
     fun create(pin: String?, onCertificate: ((ServerCertificate) -> Unit)? = null): HttpClientEngine

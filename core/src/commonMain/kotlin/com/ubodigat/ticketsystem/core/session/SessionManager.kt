@@ -2,6 +2,7 @@ package com.ubodigat.ticketsystem.core.session
 
 import com.ubodigat.ticketsystem.core.datastore.AppPreferences
 import com.ubodigat.ticketsystem.core.model.AuthUser
+import com.ubodigat.ticketsystem.core.model.ServerInfo
 import com.ubodigat.ticketsystem.core.model.ServerProfile
 import com.ubodigat.ticketsystem.core.model.SettingsResponse
 import com.ubodigat.ticketsystem.core.network.ApiClientFactory
@@ -14,10 +15,12 @@ import com.ubodigat.ticketsystem.core.network.MfaFlowRequest
 import com.ubodigat.ticketsystem.core.network.MfaVerifyRequest
 import com.ubodigat.ticketsystem.core.network.TicketApi
 import com.ubodigat.ticketsystem.core.network.apiCall
-import com.ubodigat.ticketsystem.core.security.ManagedConfig
-import com.ubodigat.ticketsystem.core.security.SecureStorage
+import com.ubodigat.ticketsystem.core.platform.ManagedConfig
+import com.ubodigat.ticketsystem.core.platform.SecretStore
+import io.ktor.http.Url
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,10 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import java.util.UUID
-import javax.inject.Inject
-import javax.inject.Singleton
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 sealed interface SessionState {
     data object Loading : SessionState
@@ -40,6 +41,8 @@ sealed interface SessionState {
         val settings: SettingsResponse,
         /** true, wenn der Server beim Start nicht erreichbar war und mit zwischengespeicherten Daten gearbeitet wird. */
         val offline: Boolean = false,
+        /** Faehigkeiten des Servers (S1). Aeltere Server: [ServerInfo.LEGACY] = nur Grundfunktionen. */
+        val server: ServerInfo = ServerInfo.LEGACY,
     ) : SessionState
 }
 
@@ -50,24 +53,28 @@ sealed interface LoginStep {
     data object Done : LoginStep
     /** Sechsstelliger Code der Authenticator-App. */
     data class NeedTotp(internal val token: String, internal val advanced: Boolean) : LoginStep
-    /** Passkey ist Pflicht (Server-Richtlinie). In der App erst mit Server-Erweiterung S3 moeglich. */
+    /** Passkey ist Pflicht (Server-Richtlinie). In der App erst mit Server-Erweiterung S7 moeglich. */
     data object PasskeyRequired : LoginStep
     /** Zweiter Faktor muss erst eingerichtet werden -> im Web erledigen. */
     data object EnrollmentRequired : LoginStep
 }
 
+/** API-Aufruf in der aktiven Sitzung; als Schnittstelle, damit Repositories ohne Plattformteile testbar sind. */
+interface ApiCaller {
+    suspend fun <T> call(block: suspend TicketApi.() -> T): Result<T>
+}
+
 /**
- * Zentrale Sitzungsverwaltung (Plan v2 §8 :core:session). Haelt das aktive Serverprofil und dessen Anmeldestatus.
+ * Zentrale Sitzungsverwaltung. Haelt das aktive Serverprofil und dessen Anmeldestatus.
  * Der Server bleibt die Instanz fuer Rechte und Sitzungsdauer; die App reagiert nur auf 401.
  */
-@Singleton
-class SessionManager @Inject constructor(
+class SessionManager(
     private val preferences: AppPreferences,
     private val clients: ApiClientFactory,
-    private val storage: SecureStorage,
+    private val storage: SecretStore,
     private val managedConfig: ManagedConfig,
-) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+) : ApiCaller {
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
@@ -84,8 +91,7 @@ class SessionManager @Inject constructor(
             _state.value = SessionState.NoServer
             return
         }
-        val client = clients.clientFor(profile)
-        if (!client.cookies.hasSession(profile.baseUrl.toHttpUrl())) {
+        if (!hasSession(profile)) {
             _state.value = SessionState.SignedOut(profile)
             return
         }
@@ -99,13 +105,17 @@ class SessionManager @Inject constructor(
         }
     }
 
-    /** MDM-Vorgabe: Serverprofil automatisch anlegen (Plan v2 §6). */
+    private suspend fun hasSession(profile: ServerProfile): Boolean =
+        clients.clientFor(profile).cookies.hasSession(Url(profile.baseUrl))
+
+    /** MDM-Vorgabe: Serverprofil automatisch anlegen. */
+    @OptIn(ExperimentalUuidApi::class)
     private suspend fun applyManagedServer() {
         val managed = managedConfig.read()
         val url = managed.serverUrl?.let { ApiClientFactory.normalizeBaseUrl(it) } ?: return
         val existing = preferences.currentProfiles().firstOrNull { it.managed }
         val profile = ServerProfile(
-            id = existing?.id ?: UUID.randomUUID().toString(),
+            id = existing?.id ?: Uuid.random().toString(),
             name = managed.serverName ?: existing?.name ?: url,
             baseUrl = url,
             certPin = managed.certPin,
@@ -120,10 +130,20 @@ class SessionManager @Inject constructor(
         val api = clients.clientFor(profile).api
         apiCall {
             val user = api.me().user
-            val settings = runCatching { api.settings() }.getOrElse { SettingsResponse() }
+            val settings = try {
+                api.settings()
+            } catch (error: ApiError.Server) {
+                if (error.status == 404) SettingsResponse() else throw error
+            }
+            // Nur ein fehlender S1-Endpunkt bedeutet Altserver. Sicherheits- und Verbindungsfehler bleiben sichtbar.
+            val server = try {
+                api.serverInfo()
+            } catch (error: ApiError.Server) {
+                if (error.status == 404) ServerInfo.LEGACY else throw error
+            }
             storage.put(profile.id, KEY_USER, AppJson.encodeToString(AuthUser.serializer(), user))
             storage.put(profile.id, KEY_SETTINGS, AppJson.encodeToString(SettingsResponse.serializer(), settings))
-            _state.value = SessionState.SignedIn(profile, user, settings)
+            _state.value = SessionState.SignedIn(profile, user, settings, server = server)
         }
     }
 
@@ -131,8 +151,9 @@ class SessionManager @Inject constructor(
         storage.get(profile.id, KEY_SETTINGS)?.let { runCatching { AppJson.decodeFromString(SettingsResponse.serializer(), it) }.getOrNull() }
             ?: SettingsResponse()
 
+    @OptIn(ExperimentalUuidApi::class)
     suspend fun addServer(baseUrl: String, name: String, certPin: String?) {
-        val profile = ServerProfile(id = UUID.randomUUID().toString(), name = name, baseUrl = baseUrl, certPin = certPin)
+        val profile = ServerProfile(id = Uuid.random().toString(), name = name, baseUrl = baseUrl, certPin = certPin)
         preferences.upsertProfile(profile)
         _state.value = SessionState.SignedOut(profile)
     }
@@ -141,19 +162,14 @@ class SessionManager @Inject constructor(
         val profile = preferences.currentProfiles().firstOrNull { it.id == profileId } ?: return
         preferences.setActiveProfile(profileId)
         _state.value = SessionState.Loading
-        restoreFor(profile)
-    }
-
-    private suspend fun restoreFor(profile: ServerProfile) {
-        val client = clients.clientFor(profile)
-        if (!client.cookies.hasSession(profile.baseUrl.toHttpUrl())) {
+        if (!hasSession(profile)) {
             _state.value = SessionState.SignedOut(profile)
             return
         }
         loadSignedIn(profile).onFailure { _state.value = SessionState.SignedOut(profile) }
     }
 
-    /** Neues Profil anlegen: aktuelles abmelden-frei verlassen und zur Serverauswahl. */
+    /** Neues Profil anlegen: aktuelles Profil bleibt angemeldet, Anzeige wechselt zur Serverauswahl. */
     fun showAddServer() {
         _state.value = SessionState.NoServer
     }
@@ -188,10 +204,7 @@ class SessionManager @Inject constructor(
             if (!response.advancedMfa) return LoginStep.NeedTotp(token, advanced = false)
             val status = api.mfaStatus(MfaFlowRequest(token))
             return when {
-                status.satisfied -> {
-                    val finished = api.mfaFinish(MfaFlowRequest(token))
-                    handleLogin(profile, api, finished)
-                }
+                status.satisfied -> handleLogin(profile, api, api.mfaFinish(MfaFlowRequest(token)))
                 status.enrollmentRequired -> LoginStep.EnrollmentRequired
                 status.hasTotp -> LoginStep.NeedTotp(token, advanced = true)
                 status.hasPasskey -> LoginStep.PasskeyRequired
@@ -203,7 +216,7 @@ class SessionManager @Inject constructor(
         return LoginStep.Done
     }
 
-    /** Abmelden: Sitzung serverseitig widerrufen, dann Cookies, Schluessel und Zwischenspeicher loeschen (Plan v2 §5). */
+    /** Abmelden: Sitzung serverseitig widerrufen, dann Cookies, Schluessel und Zwischenspeicher loeschen. */
     suspend fun logout() {
         val profile = currentProfile() ?: return
         val client = clients.clientFor(profile)
@@ -226,8 +239,8 @@ class SessionManager @Inject constructor(
     /** Von Repositories aufgerufen, wenn der Server 401 meldet (Sitzung abgelaufen, widerrufen, Konto gesperrt). */
     fun onSessionExpired() {
         val current = _state.value as? SessionState.SignedIn ?: return
-        clients.clientFor(current.profile).cookies.clear()
         _state.value = SessionState.SignedOut(current.profile, SignOutReason.EXPIRED)
+        scope.launch { clients.clientFor(current.profile).cookies.clear() }
     }
 
     suspend fun refreshSettings() {
@@ -242,13 +255,13 @@ class SessionManager @Inject constructor(
     }
 
     /** API des angemeldeten Profils. */
-    fun api(): TicketApi {
+    suspend fun api(): TicketApi {
         val profile = (_state.value as? SessionState.SignedIn)?.profile ?: throw ApiError.Unauthorized()
         return clients.clientFor(profile).api
     }
 
     /** API-Aufruf mit einheitlicher Fehlerbehandlung; 401 fuehrt zur Anmeldung zurueck. */
-    suspend fun <T> call(block: suspend TicketApi.() -> T): Result<T> =
+    override suspend fun <T> call(block: suspend TicketApi.() -> T): Result<T> =
         apiCall { api().block() }.onFailure { if (it is ApiError.Unauthorized) onSessionExpired() }
 
     private companion object {

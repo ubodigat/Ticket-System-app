@@ -15,17 +15,13 @@ import com.ubodigat.ticketsystem.MainActivity
 import com.ubodigat.ticketsystem.R
 import com.ubodigat.ticketsystem.core.designsystem.parseServerTime
 import com.ubodigat.ticketsystem.core.model.WorkTimer
-import dagger.hilt.android.qualifiers.ApplicationContext
-import javax.inject.Inject
-import javax.inject.Singleton
+import com.ubodigat.ticketsystem.core.platform.TimerNotifier
 
-@Singleton
-class TimerNotificationController @Inject constructor(
-    @param:ApplicationContext private val context: Context,
-) {
+/** Laufende Zeiterfassung als fortlaufende Benachrichtigung mit Stoppuhr. */
+class TimerNotificationController(private val context: Context) : TimerNotifier {
     private val manager = NotificationManagerCompat.from(context)
 
-    fun update(timer: WorkTimer?) {
+    override fun update(timer: WorkTimer?) {
         if (timer == null || timer.stoppedAt != null) {
             clear()
             return
@@ -39,15 +35,15 @@ class TimerNotificationController @Inject constructor(
         )
         val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pendingIntent = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val startedAt = parseServerTime(timer.startedAt)?.toEpochMilli() ?: System.currentTimeMillis()
+        val startedAt = (parseServerTime(timer.startedAt)?.toEpochMilliseconds() ?: System.currentTimeMillis()) + timer.pausedMs.coerceAtLeast(0)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_timer_notification)
-            .setContentTitle(context.getString(R.string.timer_notification_title))
+            .setContentTitle(context.getString(if (timer.isPaused) R.string.timer_notification_paused else R.string.timer_notification_title))
             .setContentText(context.getString(R.string.timer_notification_body))
             .setContentIntent(pendingIntent)
             .setWhen(startedAt)
-            .setShowWhen(true)
-            .setUsesChronometer(true)
+            .setShowWhen(!timer.isPaused)
+            .setUsesChronometer(!timer.isPaused)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

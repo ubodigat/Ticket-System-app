@@ -15,7 +15,7 @@ data class ServerProfile(
     val id: String,
     val name: String,
     val baseUrl: String,
-    /** SHA-256 des Serverzertifikats (Hex mit ':'), nur bei selbst signierten Zertifikaten gesetzt. */
+    /** Optionaler SHA-256-Pin als zusaetzliche Einschraenkung nach erfolgreicher CA-Pruefung. */
     val certPin: String? = null,
     val managed: Boolean = false,
 )
@@ -52,7 +52,7 @@ data class PublicSettings(
 )
 
 /**
- * Faehigkeiten des Servers (`GET /api/v2/server/info`, Server-Erweiterung S1). Aeltere Server kennen den Endpunkt
+ * Faehigkeiten des Servers (`GET /api/app-info`, Server-Erweiterung S1). Aeltere Server kennen den Endpunkt
  * nicht; dann gilt [LEGACY] und die App nutzt nur die Grundfunktionen.
  */
 @Serializable
@@ -66,11 +66,15 @@ data class ServerInfo(
 
     companion object {
         val LEGACY = ServerInfo()
-        const val FEATURE_TIMER_PAUSE = "timer-pause"
+        const val FEATURE_TIMER_PAUSE = "timer_pause"
         const val FEATURE_IDEMPOTENCY = "idempotency"
-        const val FEATURE_MOBILE_SESSIONS = "mobile-sessions"
-        const val FEATURE_PUSH = "push"
-        const val FEATURE_TICKET_SCOPE = "ticket-scope"
+        const val FEATURE_MOBILE_SESSIONS = "mobile_sessions"
+        const val FEATURE_PUSH = "push_webpush"
+        const val FEATURE_TIMER_REVISION = "timer_revision"
+        const val FEATURE_SYNC_POLICY = "sync_policy"
+        const val FEATURE_TICKET_PRECONDITIONS = "ticket_preconditions"
+        const val FEATURE_TICKET_SCOPE = "ticket_scope"
+        const val FEATURE_TICKET_FILTERS = "ticket_filters"
     }
 }
 
@@ -148,6 +152,7 @@ data class TicketSummary(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("last_message_role") val lastMessageRole: String? = null,
+    @SerialName("location_id") val locationId: String? = null,
 ) {
     val dueAt get() = customDueAt ?: slaDueAt
 }
@@ -176,12 +181,29 @@ data class TicketDetail(
     @SerialName("custom_fields") val customFields: JsonElement? = null,
     @SerialName("location_id") val locationId: String? = null,
     @SerialName("device_id") val deviceId: String? = null,
+    @SerialName("archived_at") val archivedAt: String? = null,
 ) {
     val dueAt get() = customDueAt ?: slaDueAt
 }
 
 @Serializable
 data class TicketResponse(val ticket: TicketDetail)
+
+/** Manuelle oder per Timer erfasste Zeit an einem Ticket (routes/tickets/work.ts). */
+@Serializable
+data class TicketTimeEntry(
+    val id: String,
+    @SerialName("user_id") val userId: String? = null,
+    val username: String = "",
+    val minutes: Int = 0,
+    val note: String? = null,
+    @SerialName("started_at") val startedAt: String? = null,
+    @SerialName("ended_at") val endedAt: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class TicketTimeEntriesResponse(val entries: List<TicketTimeEntry> = emptyList())
 
 @Serializable
 data class TicketMessage(
@@ -276,16 +298,39 @@ data class Device(
     @SerialName("archived_at") val archivedAt: String? = null,
     @SerialName("open_ticket_count") val openTicketCount: Int = 0,
     @SerialName("category_id") val categoryId: String? = null,
-    @SerialName("barcode") val barcode: String? = null,
 ) {
     val subtitle get() = listOfNotNull(manufacturer, model).joinToString(" ").ifBlank { null }
 }
 
+/** Rechte im Inventar (routes/assets/shared.ts assetAccess). Der Server prueft verbindlich; die App blendet nur aus. */
 @Serializable
-data class DeviceListResponse(val devices: List<Device> = emptyList(), val total: Int = 0)
+data class DeviceRights(
+    @Serializable(with = FlexBoolean::class) val edit: Boolean = false,
+    @Serializable(with = FlexBoolean::class) val audits: Boolean = false,
+    @Serializable(with = FlexBoolean::class) val maintenance: Boolean = false,
+)
 
 @Serializable
-data class DeviceResponse(val device: Device)
+data class DeviceListResponse(val devices: List<Device> = emptyList(), val total: Int = 0, val can: DeviceRights = DeviceRights())
+
+@Serializable
+data class DeviceResponse(val device: Device, val can: DeviceRights = DeviceRights())
+
+/** Antwort auf Anlegen/Aendern eines Geraets: nur Kennung und (ggf. vergebene) Inventarnummer. */
+@Serializable
+data class DeviceSaved(val id: String, @SerialName("inventory_number") val inventoryNumber: String = "")
+
+/** Geraetekategorie (GET /api/v2/asset-categories); Pflichtfeld beim Anlegen eines Geraets. */
+@Serializable
+data class AssetCategory(
+    val id: String,
+    val name: String = "",
+    @SerialName("inventory_prefix") val inventoryPrefix: String? = null,
+    @Serializable(with = FlexBoolean::class) val archived: Boolean = false,
+)
+
+@Serializable
+data class AssetCategoriesResponse(val categories: List<AssetCategory> = emptyList())
 
 @Serializable
 data class DeviceTicket(
@@ -346,10 +391,29 @@ data class Todo(
     @SerialName("assignee_username") val assigneeUsername: String? = null,
     @SerialName("assignee_user_id") val assigneeUserId: String? = null,
     @SerialName("created_by_user_id") val createdByUserId: String? = null,
+    /** Persoenliche Aufgaben: wer sie angelegt hat (eigene oder von Kolleg:innen zugewiesene). */
+    @SerialName("creator_id") val creatorId: String? = null,
+    @SerialName("ticket_closed") @Serializable(with = FlexBoolean::class) val ticketClosed: Boolean = false,
 )
 
 @Serializable
 data class TodosResponse(val todos: List<Todo> = emptyList())
+
+/** Vom Server erzeugte wiederkehrende persönliche Aufgabe; nur die Erstellerin sieht die Regel. */
+@Serializable
+data class RecurringTodoRule(
+    val id: String,
+    val content: String,
+    @SerialName("interval_unit") val intervalUnit: String,
+    @SerialName("interval_count") val intervalCount: Int,
+    @SerialName("next_run_at") val nextRunAt: String,
+    @SerialName("due_after_hours") val dueAfterHours: Int? = null,
+    @SerialName("recipient_ids") val recipientIds: List<String> = emptyList(),
+    @Serializable(with = FlexBoolean::class) val active: Boolean = true,
+)
+
+@Serializable
+data class RecurringTodoRulesResponse(val rules: List<RecurringTodoRule> = emptyList())
 
 @Serializable
 data class WorkTimer(
@@ -362,12 +426,21 @@ data class WorkTimer(
     @SerialName("paused_at") val pausedAt: String? = null,
     /** Server-Erweiterung S3: Summe abgeschlossener Pausen in Millisekunden. */
     @SerialName("paused_ms") val pausedMs: Long = 0,
+    /** Server mit `timer_revision`: steigt bei jeder Aenderung (auch auf anderen Geraeten); null bei aelteren Servern. */
+    val revision: Int? = null,
 ) {
     val isPaused get() = pausedAt != null && stoppedAt == null
+
+    /** Versionskennung wie der Server-ETag (MOBILE_API_CONTRACT.md §5); null, wenn der Server keine Revision kennt. */
+    val etag: String? get() = revision?.let { "\"timer-$id-$it\"" }
 }
 
 @Serializable
-data class WorkTimerResponse(val timer: WorkTimer? = null)
+data class WorkTimerResponse(
+    val timer: WorkTimer? = null,
+    /** Serverzeit der Antwort (`timer_revision`); Grundlage fuer die Anzeige statt der Geraeteuhr. */
+    @SerialName("server_time") val serverTime: String? = null,
+)
 
 @Serializable
 data class WorkTimeEntry(
@@ -385,6 +458,13 @@ data class WorkTimeEntry(
 
 @Serializable
 data class WorkTimeEntriesResponse(val entries: List<WorkTimeEntry> = emptyList())
+
+/** Vollständige, serverseitig nach Monat gefilterte Historie. next_cursor muss im Antwortvertrag vorhanden sein. */
+@Serializable
+data class WorkTimeHistoryPage(
+    val entries: List<WorkTimeEntry>,
+    @SerialName("next_cursor") val nextCursor: String?,
+)
 
 @Serializable
 data class DailyMinutes(val day: String, val minutes: Int)

@@ -1,319 +1,342 @@
 package com.ubodigat.ticketsystem.core.network
 
+import com.ubodigat.ticketsystem.core.model.AssetCategoriesResponse
 import com.ubodigat.ticketsystem.core.model.AttachmentsResponse
-import com.ubodigat.ticketsystem.core.model.AuthUser
 import com.ubodigat.ticketsystem.core.model.CategoriesResponse
 import com.ubodigat.ticketsystem.core.model.DeviceListResponse
 import com.ubodigat.ticketsystem.core.model.DeviceResponse
+import com.ubodigat.ticketsystem.core.model.DeviceSaved
 import com.ubodigat.ticketsystem.core.model.DeviceTicketsResponse
-import com.ubodigat.ticketsystem.core.model.LocationsResponse
+import com.ubodigat.ticketsystem.core.model.InventoryAuditsResponse
+import com.ubodigat.ticketsystem.core.model.InventoryAuditDetailResponse
+import com.ubodigat.ticketsystem.core.model.InventoryAuditCreated
+import com.ubodigat.ticketsystem.core.model.InventoryScanResponse
+import com.ubodigat.ticketsystem.core.model.InventoryCloseResponse
+import com.ubodigat.ticketsystem.core.model.DeviceMaintenanceResponse
+import com.ubodigat.ticketsystem.core.model.MaintenanceSaved
 import com.ubodigat.ticketsystem.core.model.KnowledgeArticlesResponse
+import com.ubodigat.ticketsystem.core.model.LocationsResponse
 import com.ubodigat.ticketsystem.core.model.MessageResponse
 import com.ubodigat.ticketsystem.core.model.MessagesResponse
 import com.ubodigat.ticketsystem.core.model.MyDevicesResponse
 import com.ubodigat.ticketsystem.core.model.NoteResponse
 import com.ubodigat.ticketsystem.core.model.NotesResponse
 import com.ubodigat.ticketsystem.core.model.NotificationsResponse
-import com.ubodigat.ticketsystem.core.model.PublicSettings
 import com.ubodigat.ticketsystem.core.model.OwnProfileResponse
+import com.ubodigat.ticketsystem.core.model.PublicSettings
+import com.ubodigat.ticketsystem.core.model.RecurringTodoRulesResponse
+import com.ubodigat.ticketsystem.core.model.ServerInfo
 import com.ubodigat.ticketsystem.core.model.SettingsResponse
 import com.ubodigat.ticketsystem.core.model.TicketListResponse
 import com.ubodigat.ticketsystem.core.model.TicketResponse
+import com.ubodigat.ticketsystem.core.model.TicketTimeEntriesResponse
 import com.ubodigat.ticketsystem.core.model.TodosResponse
 import com.ubodigat.ticketsystem.core.model.WorkTimeEntriesResponse
 import com.ubodigat.ticketsystem.core.model.WorkTimeSummary
 import com.ubodigat.ticketsystem.core.model.WorkTimerResponse
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.delete
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.client.request.patch
+import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentLength
+import io.ktor.http.contentType
+import io.ktor.http.encodeURLPathPart
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
+import kotlinx.io.IOException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import okhttp3.RequestBody
-import retrofit2.http.Body
-import retrofit2.http.GET
-import retrofit2.http.PATCH
-import retrofit2.http.POST
-import retrofit2.http.PUT
-import retrofit2.http.Path
-import retrofit2.http.Query
-import retrofit2.http.Streaming
-import okhttp3.ResponseBody
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 
 /**
- * Vertrag mit Ticket-System-web. Jeder Endpunkt ist im Server-Quellcode nachgesehen (Plan v2 §2.1).
- * Login laeuft noch ueber /api/v1, alles andere ueber /api/v2.
+ * Vertrag mit Ticket-System-web. Jeder Endpunkt ist im Server-Quellcode nachgesehen (app/server/src/http/routes).
+ * Login laeuft noch ueber /api/v1, alles andere ueber /api/v2. Fehlerantworten werden im [HttpClient] zentral in
+ * [ApiError] umgewandelt (siehe [createHttpClient]); hier stehen nur Pfade und Datentypen.
  */
-interface TicketApi {
+class TicketApi(private val client: HttpClient, baseUrl: String) {
+    private val base = baseUrl.trimEnd('/') + "/"
 
-    // --- Anmeldung (routes/auth.ts, routes/passkeys.ts) ---
+    private fun url(path: String) = base + path
+    private fun seg(value: String) = value.encodeURLPathPart()
 
-    @GET("api/v1/public-settings")
-    suspend fun publicSettings(): PublicSettings
+    private suspend inline fun <reified T> getJson(path: String, block: HttpRequestBuilder.() -> Unit = {}): T =
+        client.get(url(path), block).body()
 
-    @POST("api/v1/auth/login")
-    suspend fun login(@Body body: LoginRequest): LoginResponse
+    private suspend inline fun <reified B : Any, reified T> postJson(
+        path: String,
+        body: B,
+        idempotencyKey: String? = null,
+        ifMatch: String? = null,
+    ): T =
+        client.post(url(path)) {
+            contentType(ContentType.Application.Json)
+            idempotencyKey?.let { header(IDEMPOTENCY_HEADER, it) }
+            ifMatch?.let { header(HttpHeaders.IfMatch, it) }
+            setBody(body)
+        }.body()
+
+    private suspend inline fun <reified T> postEmpty(path: String, idempotencyKey: String? = null, ifMatch: String? = null): T =
+        client.post(url(path)) {
+            idempotencyKey?.let { header(IDEMPOTENCY_HEADER, it) }
+            ifMatch?.let { header(HttpHeaders.IfMatch, it) }
+        }.body()
+
+    private suspend inline fun <reified B : Any, reified T> patchJson(path: String, body: B): T =
+        client.patch(url(path)) {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }.body()
+
+    // --- Server und Anmeldung (routes/auth.ts, routes/mfa*.ts) ---
+
+    suspend fun publicSettings(): PublicSettings = getJson("api/v1/public-settings")
+
+    /** Server-Erweiterung S1; aeltere Server antworten mit 404 -> [ServerInfo.LEGACY]. */
+    suspend fun serverInfo(): ServerInfo = getJson("api/app-info")
+
+    suspend fun login(body: LoginRequest): LoginResponse = postJson("api/v1/auth/login", body)
 
     /** Einfacher TOTP-Ablauf (Konto mit TOTP, ohne erweiterte MFA-Richtlinie). */
-    @POST("api/v1/auth/mfa-verify")
-    suspend fun mfaVerify(@Body body: MfaVerifyRequest): LoginResponse
+    suspend fun mfaVerify(body: MfaVerifyRequest): LoginResponse = postJson("api/v1/auth/mfa-verify", body)
 
     /** Erweiterter Ablauf: status -> totp -> finish. */
-    @POST("api/v2/mfa/login/status")
-    suspend fun mfaStatus(@Body body: MfaFlowRequest): MfaStatus
+    suspend fun mfaStatus(body: MfaFlowRequest): MfaStatus = postJson("api/v2/mfa/login/status", body)
+    suspend fun mfaTotp(body: MfaCodeRequest): JsonObject = postJson("api/v2/mfa/login/totp", body)
+    suspend fun mfaFinish(body: MfaFlowRequest): LoginResponse = postJson("api/v2/mfa/login/finish", body)
 
-    @POST("api/v2/mfa/login/totp")
-    suspend fun mfaTotp(@Body body: MfaCodeRequest): JsonObject
+    suspend fun logout(): JsonObject = postEmpty("api/v1/auth/logout")
+    suspend fun me(): MeResponse = getJson("api/v1/auth/me")
+    suspend fun settings(): SettingsResponse = getJson("api/v2/settings")
+    suspend fun ownProfile(): OwnProfileResponse = getJson("api/v2/users/me")
+    suspend fun knowledgeArticles(): KnowledgeArticlesResponse = getJson("api/v2/kb/articles")
 
-    @POST("api/v2/mfa/login/finish")
-    suspend fun mfaFinish(@Body body: MfaFlowRequest): LoginResponse
-
-    @POST("api/v1/auth/logout")
-    suspend fun logout(): JsonObject
-
-    @GET("api/v1/auth/me")
-    suspend fun me(): MeResponse
-
-    @GET("api/v2/settings")
-    suspend fun settings(): SettingsResponse
-
-    @GET("api/v2/users/me")
-    suspend fun ownProfile(): OwnProfileResponse
-
-    @GET("api/v2/kb/articles")
-    suspend fun knowledgeArticles(): KnowledgeArticlesResponse
-
-    @GET("api/v2/users/{id}/avatar")
-    suspend fun customAvatar(@Path("id") id: String): ResponseBody
-
-    @GET("picture/avatars/avatar-{preset}.png")
-    suspend fun presetAvatar(@Path("preset") preset: Int): ResponseBody
+    suspend fun customAvatar(id: String, maxBytes: Long): ByteArray = download("api/v2/users/${seg(id)}/avatar", maxBytes)
+    suspend fun presetAvatar(preset: Int, maxBytes: Long): ByteArray = download("picture/avatars/avatar-$preset.png", maxBytes)
 
     /** Firmenlogo (Systemeinstellungen > Unternehmen), PNG/JPEG; 404 wenn keines hinterlegt ist. v = logoUploadId. */
-    @Streaming
-    @GET("api/v2/branding/logo")
-    suspend fun companyLogo(@Query("v") version: String): ResponseBody
+    suspend fun <T> companyLogo(version: String, maxBytes: Long, consume: suspend (ByteReadChannel) -> T): T =
+        stream("api/v2/branding/logo", maxBytes, { parameter("v", version) }, consume)
 
     // --- Tickets (routes/tickets/*) ---
 
-    @GET("api/v2/tickets")
     suspend fun tickets(
-        @Query("limit") limit: Int = 50,
-        @Query("cursor") cursor: String? = null,
-        @Query("status") status: String? = null,
-        @Query("q") query: String? = null,
-        @Query("scope") scope: String? = null,
-    ): TicketListResponse
+        limit: Int = 50,
+        cursor: String? = null,
+        status: String? = null,
+        query: String? = null,
+        scope: String? = null,
+        priority: String? = null,
+        category: String? = null,
+        locationId: String? = null,
+    ): TicketListResponse = getJson("api/v2/tickets") {
+        parameter("limit", limit)
+        parameter("cursor", cursor)
+        parameter("status", status)
+        parameter("q", query)
+        parameter("scope", scope)
+        parameter("priority", priority)
+        parameter("category", category)
+        parameter("location_id", locationId)
+    }
 
-    @GET("api/v2/tickets/{id}")
-    suspend fun ticket(@Path("id") id: String): TicketResponse
+    suspend fun ticket(id: String): TicketResponse = getJson("api/v2/tickets/${seg(id)}")
 
-    @POST("api/v2/tickets")
-    suspend fun createTicket(@Body body: CreateTicketRequest): TicketResponse
+    suspend fun createTicket(body: CreateTicketRequest, idempotencyKey: String? = null): TicketResponse =
+        postJson("api/v2/tickets", body, idempotencyKey)
 
-    @PATCH("api/v2/tickets/{id}")
-    suspend fun updateTicket(@Path("id") id: String, @Body body: JsonObject): TicketResponse
+    suspend fun updateTicket(id: String, body: JsonObject): TicketResponse = patchJson("api/v2/tickets/${seg(id)}", body)
 
-    @GET("api/v2/tickets/{id}/messages")
-    suspend fun messages(@Path("id") id: String): MessagesResponse
+    suspend fun messages(id: String): MessagesResponse = getJson("api/v2/tickets/${seg(id)}/messages")
 
-    @POST("api/v2/tickets/{id}/messages")
-    suspend fun sendMessage(@Path("id") id: String, @Body body: SendMessageRequest): MessageResponse
+    suspend fun sendMessage(id: String, body: SendMessageRequest, idempotencyKey: String? = null): MessageResponse =
+        postJson("api/v2/tickets/${seg(id)}/messages", body, idempotencyKey)
 
-    @GET("api/v2/tickets/{id}/notes")
-    suspend fun notes(@Path("id") id: String): NotesResponse
+    suspend fun notes(id: String): NotesResponse = getJson("api/v2/tickets/${seg(id)}/notes")
 
-    @POST("api/v2/tickets/{id}/notes")
-    suspend fun addNote(@Path("id") id: String, @Body body: AddNoteRequest): NoteResponse
+    suspend fun addNote(id: String, body: AddNoteRequest, idempotencyKey: String? = null): NoteResponse =
+        postJson("api/v2/tickets/${seg(id)}/notes", body, idempotencyKey)
 
-    @GET("api/v2/tickets/{id}/attachments")
-    suspend fun attachments(@Path("id") id: String): AttachmentsResponse
+    suspend fun attachments(id: String): AttachmentsResponse = getJson("api/v2/tickets/${seg(id)}/attachments")
+    suspend fun ticketTodos(id: String): TodosResponse = getJson("api/v2/tickets/${seg(id)}/todos")
 
-    @GET("api/v2/tickets/{id}/todos")
-    suspend fun ticketTodos(@Path("id") id: String): TodosResponse
+    suspend fun createTicketTodo(id: String, body: CreateTicketTodoRequest, idempotencyKey: String? = null): CreatedResponse =
+        postJson("api/v2/tickets/${seg(id)}/todos", body, idempotencyKey)
 
-    @PATCH("api/v2/tickets/{id}/todos/{todoId}")
-    suspend fun updateTicketTodo(@Path("id") id: String, @Path("todoId") todoId: String, @Body body: JsonObject): JsonElement
+    suspend fun updateTicketTodo(id: String, todoId: String, body: JsonObject): JsonElement =
+        patchJson("api/v2/tickets/${seg(id)}/todos/${seg(todoId)}", body)
 
-    @GET("api/v2/categories")
-    suspend fun categories(): CategoriesResponse
+    suspend fun deleteTicketTodo(id: String, todoId: String): JsonObject =
+        client.delete(url("api/v2/tickets/${seg(id)}/todos/${seg(todoId)}")).body()
 
-    @GET("api/v2/locations")
-    suspend fun locations(): LocationsResponse
+    suspend fun timeEntries(id: String): TicketTimeEntriesResponse = getJson("api/v2/tickets/${seg(id)}/time-entries")
 
-    @GET("api/v2/users/directory")
-    suspend fun userDirectory(): UserDirectoryResponse
+    /** Manuelle Zeitbuchung am Ticket (routes/tickets/work.ts: minutes 1..1440, note <= 512, started_at ISO). */
+    suspend fun addTimeEntry(id: String, body: AddTimeEntryRequest, idempotencyKey: String? = null): CreatedResponse =
+        postJson("api/v2/tickets/${seg(id)}/time-entries", body, idempotencyKey)
 
-    @GET("api/v2/users/me/preferences")
-    suspend fun personalPreferences(): PersonalPreferencesResponse
+    suspend fun deleteTimeEntry(id: String, entryId: String): JsonObject =
+        client.delete(url("api/v2/tickets/${seg(id)}/time-entries/${seg(entryId)}")).body()
 
-    @PATCH("api/v2/users/me/preferences")
-    suspend fun updatePersonalPreferences(@Body body: AccentColorPatch): JsonObject
+    suspend fun categories(): CategoriesResponse = getJson("api/v2/categories")
+    suspend fun locations(): LocationsResponse = getJson("api/v2/locations")
+    suspend fun userDirectory(): UserDirectoryResponse = getJson("api/v2/users/directory")
+    suspend fun personalPreferences(): PersonalPreferencesResponse = getJson("api/v2/users/me/preferences")
+    suspend fun updatePersonalPreferences(body: AccentColorPatch): JsonObject = patchJson("api/v2/users/me/preferences", body)
 
     // --- Uploads in Teilstuecken (routes/uploads.ts) ---
 
-    @POST("api/v2/uploads")
-    suspend fun startUpload(@Body body: StartUploadRequest): StartUploadResponse
+    suspend fun startUpload(body: StartUploadRequest): StartUploadResponse = postJson("api/v2/uploads", body)
 
-    @PUT("api/v2/uploads/{id}/chunks/{part}")
-    suspend fun uploadChunk(@Path("id") id: String, @Path("part") part: Int, @Body chunk: RequestBody): JsonObject
+    suspend fun uploadChunk(id: String, part: Int, chunk: ByteArray): JsonObject =
+        client.put(url("api/v2/uploads/${seg(id)}/chunks/$part")) {
+            contentType(ContentType.Application.OctetStream)
+            setBody(chunk)
+        }.body()
 
-    @POST("api/v2/uploads/{id}/complete")
-    suspend fun completeUpload(@Path("id") id: String): JsonObject
+    suspend fun completeUpload(id: String): JsonObject = postEmpty("api/v2/uploads/${seg(id)}/complete")
 
-    // --- Geraete (routes/assets/*, nur Admin + Modul "devices") ---
+    // --- Geraete (routes/assets/*, Modul "devices") ---
 
-    @GET("api/v2/devices")
-    suspend fun devices(
-        @Query("q") query: String? = null,
-        @Query("offset") offset: Int = 0,
-        @Query("limit") limit: Int = 50,
-    ): DeviceListResponse
+    suspend fun devices(query: String? = null, offset: Int = 0, limit: Int = 50): DeviceListResponse = getJson("api/v2/devices") {
+        parameter("q", query)
+        parameter("offset", offset)
+        parameter("limit", limit)
+    }
 
-    @GET("api/v2/devices/{id}")
-    suspend fun device(@Path("id") id: String): DeviceResponse
+    suspend fun device(id: String): DeviceResponse = getJson("api/v2/devices/${seg(id)}")
+    suspend fun lookupDevice(code: String): DeviceResponse = getJson("api/v2/devices/lookup") { parameter("code", code) }
+    suspend fun deviceTickets(id: String): DeviceTicketsResponse = getJson("api/v2/devices/${seg(id)}/tickets")
+    suspend fun myDevices(): MyDevicesResponse = getJson("api/v2/devices/mine")
 
-    @GET("api/v2/devices/lookup")
-    suspend fun lookupDevice(@Query("code") code: String): DeviceResponse
+    /** Felder wie deviceInputSchema (routes/assets/devices.ts); name + category_id Pflicht. */
+    suspend fun createDevice(body: JsonObject, idempotencyKey: String? = null): DeviceSaved =
+        postJson("api/v2/devices", body, idempotencyKey)
+    suspend fun updateDevice(id: String, body: JsonObject): DeviceSaved = patchJson("api/v2/devices/${seg(id)}", body)
+    suspend fun deviceCategories(): AssetCategoriesResponse = getJson("api/v2/asset-categories")
 
-    @GET("api/v2/devices/{id}/tickets")
-    suspend fun deviceTickets(@Path("id") id: String): DeviceTicketsResponse
+    // Inventur: sämtliche Änderungen werden vom Server autorisiert und validiert.
+    suspend fun inventoryAudits(): InventoryAuditsResponse = getJson("api/v2/inventory-audits")
+    suspend fun inventoryAudit(id: String): InventoryAuditDetailResponse = getJson("api/v2/inventory-audits/${seg(id)}")
+    suspend fun createInventoryAudit(body: CreateInventoryAuditRequest): InventoryAuditCreated =
+        postJson("api/v2/inventory-audits", body)
+    suspend fun scanInventoryAudit(id: String, body: InventoryScanRequest): InventoryScanResponse =
+        postJson("api/v2/inventory-audits/${seg(id)}/scan", body)
+    suspend fun markInventoryItem(id: String, itemId: String, found: Boolean): JsonObject =
+        patchJson("api/v2/inventory-audits/${seg(id)}/items/${seg(itemId)}", InventoryItemPatch(found))
+    suspend fun closeInventoryAudit(id: String, body: CloseInventoryAuditRequest): InventoryCloseResponse =
+        postJson("api/v2/inventory-audits/${seg(id)}/close", body)
 
-    @GET("api/v2/devices/mine")
-    suspend fun myDevices(): MyDevicesResponse
+    suspend fun deviceMaintenance(id: String): DeviceMaintenanceResponse = getJson("api/v2/devices/${seg(id)}/maintenance")
+    suspend fun createMaintenancePlan(id: String, body: CreateMaintenancePlanRequest): MaintenanceSaved =
+        postJson("api/v2/devices/${seg(id)}/maintenance-plans", body)
+    suspend fun updateMaintenancePlan(id: String, body: CreateMaintenancePlanRequest): JsonObject =
+        patchJson("api/v2/maintenance-plans/${seg(id)}", body)
+    suspend fun setMaintenancePlanActive(id: String, active: Boolean): JsonObject =
+        patchJson("api/v2/maintenance-plans/${seg(id)}", buildJsonObject { put("active", JsonPrimitive(active)) })
+    suspend fun createMaintenanceRecord(id: String, body: CreateMaintenanceRecordRequest): MaintenanceSaved =
+        postJson("api/v2/devices/${seg(id)}/maintenance-records", body)
 
     // --- Aufgaben und Zeiterfassung (nur Admin-Konten) ---
 
-    @GET("api/v2/todos")
-    suspend fun todos(): TodosResponse
+    suspend fun todos(): TodosResponse = getJson("api/v2/todos")
+    suspend fun createTodo(body: CreateTodoRequest, idempotencyKey: String? = null): CreatedResponse =
+        postJson("api/v2/todos", body, idempotencyKey)
+    suspend fun updateTodo(id: String, body: JsonObject): JsonElement = patchJson("api/v2/todos/${seg(id)}", body)
+    suspend fun deleteTodo(id: String): JsonElement = client.delete(url("api/v2/todos/${seg(id)}")).body()
 
-    @POST("api/v2/todos")
-    suspend fun createTodo(@Body body: CreateTodoRequest): JsonObject
+    suspend fun recurringTodos(): RecurringTodoRulesResponse = getJson("api/v2/todos/recurring")
+    suspend fun createRecurringTodo(body: CreateRecurringTodoRequest): CreatedResponse = postJson("api/v2/todos/recurring", body)
+    suspend fun setRecurringTodoActive(id: String, active: Boolean): JsonObject =
+        patchJson("api/v2/todos/recurring/${seg(id)}", buildJsonObject { put("active", JsonPrimitive(active)) })
+    suspend fun deleteRecurringTodo(id: String): JsonObject =
+        client.delete(url("api/v2/todos/recurring/${seg(id)}")).body()
 
-    @PATCH("api/v2/todos/{id}")
-    suspend fun updateTodo(@Path("id") id: String, @Body body: JsonObject): JsonElement
+    suspend fun recentWorkTimeEntries(): WorkTimeEntriesResponse = getJson("api/v2/work-time-entries")
+    /** Neuer Serververtrag: Monat und Cursor werden serverseitig ausgewertet. Alte Instanzen liefern 404. */
+    suspend fun workTimeHistory(month: String, cursor: String? = null, limit: Int = 100): com.ubodigat.ticketsystem.core.model.WorkTimeHistoryPage =
+        getJson("api/v2/work-time-entries/history") {
+            parameter("month", month)
+            parameter("limit", limit.coerceIn(1, 100))
+            cursor?.let { parameter("cursor", it) }
+        }
+    suspend fun workTimeSummary(month: String): WorkTimeSummary = getJson("api/v2/work-time-summary") { parameter("month", month) }
+    suspend fun workTimer(): WorkTimerResponse = getJson("api/v2/work-timer")
 
-    @GET("api/v2/work-time-entries")
-    suspend fun recentWorkTimeEntries(): WorkTimeEntriesResponse
+    /**
+     * Bedingte Abfrage (`timer_revision`): `null`, wenn sich seit [knownEtag] nichts geaendert hat (304, ohne Body).
+     * Aeltere Server ignorieren `If-None-Match` und antworten immer mit 200.
+     */
+    suspend fun workTimerIfChanged(knownEtag: String): WorkTimerResponse? = try {
+        getJson<WorkTimerResponse>("api/v2/work-timer") { header(HttpHeaders.IfNoneMatch, knownEtag) }
+    } catch (error: ApiError.Server) {
+        if (error.status == 304) null else throw error
+    }
 
-    @GET("api/v2/work-time-summary")
-    suspend fun workTimeSummary(@Query("month") month: String): WorkTimeSummary
+    // ifMatch: Versionskennung des Timers (412 timer_changed bei veraltetem Stand); idempotencyKey: sichere Wiederholung.
+    suspend fun startTimer(body: StartTimerRequest, idempotencyKey: String? = null): WorkTimerResponse =
+        postJson("api/v2/work-timer", body, idempotencyKey)
+    suspend fun stopTimer(id: String, ifMatch: String? = null, idempotencyKey: String? = null): WorkTimerResponse =
+        postEmpty("api/v2/work-timer/${seg(id)}/stop", idempotencyKey, ifMatch)
+    /** Server-Erweiterung S3. */
+    suspend fun pauseTimer(id: String, ifMatch: String? = null, idempotencyKey: String? = null): WorkTimerResponse =
+        postEmpty("api/v2/work-timer/${seg(id)}/pause", idempotencyKey, ifMatch)
+    suspend fun resumeTimer(id: String, ifMatch: String? = null, idempotencyKey: String? = null): WorkTimerResponse =
+        postEmpty("api/v2/work-timer/${seg(id)}/resume", idempotencyKey, ifMatch)
 
-    @GET("api/v2/work-timer")
-    suspend fun workTimer(): WorkTimerResponse
-
-    @POST("api/v2/work-timer")
-    suspend fun startTimer(@Body body: StartTimerRequest): WorkTimerResponse
-
-    @POST("api/v2/work-timer/{id}/stop")
-    suspend fun stopTimer(@Path("id") id: String): WorkTimerResponse
-
-    @POST("api/v2/work-timer/{id}/complete")
-    suspend fun completeTimer(@Path("id") id: String, @Body body: CompleteTimerRequest): JsonElement
+    suspend fun completeTimer(id: String, body: CompleteTimerRequest, idempotencyKey: String? = null, ifMatch: String? = null): JsonElement =
+        postJson("api/v2/work-timer/${seg(id)}/complete", body, idempotencyKey, ifMatch)
 
     // --- Benachrichtigungen ---
 
-    @GET("api/v2/notifications")
-    suspend fun notifications(): NotificationsResponse
+    suspend fun notifications(): NotificationsResponse = getJson("api/v2/notifications")
+    suspend fun markRead(id: String): JsonObject = postEmpty("api/v2/notifications/${seg(id)}/read")
+    suspend fun markAllRead(): JsonObject = postEmpty("api/v2/notifications/read-all")
 
-    @POST("api/v2/notifications/{id}/read")
-    suspend fun markRead(@Path("id") id: String): JsonObject
+    // --- Binaerdaten mit Groessengrenze ---
 
-    @POST("api/v2/notifications/read-all")
-    suspend fun markAllRead(): JsonObject
+    private suspend fun download(path: String, maxBytes: Long): ByteArray = stream(path, maxBytes, {}) { channel ->
+        val buffer = ByteArray(16 * 1024)
+        val out = ArrayList<ByteArray>()
+        var total = 0L
+        while (true) {
+            val read = channel.readAvailable(buffer)
+            if (read < 0) break
+            if (read == 0) { if (channel.isClosedForRead) break else continue }
+            total += read
+            if (total > maxBytes) throw IOException("too_large")
+            out += buffer.copyOf(read)
+        }
+        val result = ByteArray(total.toInt())
+        var offset = 0
+        out.forEach { it.copyInto(result, offset); offset += it.size }
+        result
+    }
+
+    /** Liest eine Antwort gestreamt; Antworten ueber [maxBytes] (laut Content-Length) werden gar nicht erst gelesen. */
+    private suspend fun <T> stream(
+        path: String,
+        maxBytes: Long,
+        block: HttpRequestBuilder.() -> Unit,
+        consume: suspend (ByteReadChannel) -> T,
+    ): T = client.prepareGet(url(path), block).execute { response ->
+        val length = response.contentLength()
+        if (length != null && length > maxBytes) throw IOException("too_large")
+        consume(response.bodyAsChannel())
+    }
+
+    companion object {
+        const val IDEMPOTENCY_HEADER = "Idempotency-Key"
+    }
 }
-
-@Serializable
-data class LoginRequest(val username: String, val password: String)
-
-@Serializable
-data class LoginResponse(
-    val success: Boolean = false,
-    val user: AuthUser? = null,
-    val mfaRequired: Boolean = false,
-    val advancedMfa: Boolean = false,
-    val mfaToken: String? = null,
-)
-
-@Serializable
-data class MfaVerifyRequest(val mfaToken: String, val code: String)
-
-@Serializable
-data class MfaFlowRequest(val token: String)
-
-@Serializable
-data class MfaCodeRequest(val token: String, val code: String)
-
-@Serializable
-data class MfaStatus(
-    val hasTotp: Boolean = false,
-    val hasPasskey: Boolean = false,
-    val satisfied: Boolean = false,
-    val enrollmentRequired: Boolean = false,
-    val forceTotp: Boolean = false,
-)
-
-@Serializable
-data class MeResponse(val user: AuthUser)
-
-@Serializable
-data class CreateTicketRequest(
-    val title: String,
-    val description: String,
-    val priority: String,
-    val category: String? = null,
-    @SerialName("custom_fields") val customFields: Map<String, String>? = null,
-    @SerialName("location_id") val locationId: String? = null,
-    @SerialName("device_id") val deviceId: String? = null,
-    @SerialName("on_behalf_of_user_id") val onBehalfOfUserId: String? = null,
-)
-
-@Serializable
-data class UserDirectoryResponse(val users: List<AuthUser> = emptyList())
-
-@Serializable
-data class PersonalPreferencesResponse(val preferences: PersonalPreferences = PersonalPreferences())
-
-@Serializable
-data class PersonalPreferences(val accentColor: String? = null)
-
-@Serializable
-data class AccentColorPatch(val accentColor: String)
-
-@Serializable
-data class SendMessageRequest(
-    val content: String,
-    @SerialName("has_attachments") val hasAttachments: Boolean? = null,
-)
-
-@Serializable
-data class AddNoteRequest(
-    val content: String,
-    val stream: String = "admin-chat",
-    @SerialName("note_type") val noteType: String = "Notiz",
-)
-
-@Serializable
-data class StartUploadRequest(
-    @SerialName("ticket_id") val ticketId: String,
-    @SerialName("message_id") val messageId: String? = null,
-    val filename: String,
-    @SerialName("mime_type") val mimeType: String,
-    @SerialName("size_bytes") val sizeBytes: Long,
-)
-
-@Serializable
-data class StartUploadResponse(val id: String, @SerialName("chunk_bytes") val chunkBytes: Int)
-
-@Serializable
-data class CreateTodoRequest(val content: String)
-
-@Serializable
-data class StartTimerRequest(val ticketId: String? = null, val todoId: String? = null)
-
-@Serializable
-data class CompleteTimerRequest(
-    val activity: String,
-    val minutes: Int? = null,
-    val solution: String? = null,
-    @SerialName("solution_type") val solutionType: String? = null,
-    @SerialName("solution_final") val solutionFinal: Boolean? = null,
-)

@@ -1,0 +1,58 @@
+{
+  "base": "https://ticket.ubodigat.com",
+  "created": "2026-12-30T05:51:04.617Z",
+  "assetCategories": [
+    "56cc13fc-6303-4018-8f29-2c841d498112",
+    "9c2ac2b5-9bfa-46cb-8ba6-0a73a4bab374",
+    "8d637ce9-03ec-4f65-ba22-13edb96b4d7f",
+    "5584d878-eafd-4619-b8f6-8cfeca0e7741"
+  ],
+  "devices": {
+    "printer": "295f8577-ff44-4830-9e16-3aa8a484c576",
+    "laptop": "879719eb-afbd-47a0-b664-4791d1518664",
+    "monitor": "8867ecfa-5984-4502-9e91-6c22ebdbb798",
+    "ap": "26dd82a7-2029-4eea-bfa9-b517c8aa612f",
+    "onboarding": "d0af5a89-6802-4120-a615-7e1a3dfa1d84",
+    "dock": "68d6708a-89e0-42f0-9993-aa7c8341f8d7"
+  },
+  "tickets": {
+    "printer": "1fad6ace-32fc-41dd-a99a-19cea07a3301",
+    "vpn": "6c206f84-896f-4702-a7e1-1f881b4c5d4f",
+    "outlook": "99bcb4a6-33bb-4132-b7c8-b417aa135e12",
+    "wifi": "a4aa787b-3ed0-46bd-a715-778748c7eb79",
+    "onboarding": "a268af14-b367-46aa-9953-8fbe74537be3",
+    "cad": "5e20d702-286f-43b7-b32c-1e81022b4e9f",
+    "monitor": "a1d49fde-333b-4daf-aca4-f2784b0acc90",
+    "share": "cb8e69c5-4a18-48ae-ad40-876cad0597f5"
+  },
+  "ticketTodos": [
+    {
+      "ticket": "1fad6ace-32fc-41dd-a99a-19cea07a3301",
+      "id": "766161e6-d940-4234-b9e2-9d71423e0a0b"
+    },
+    {
+      "ticket": "1fad6ace-32fc-41dd-a99a-19cea07a3301",
+      "id": "ba4f02ad-7031-4156-9eaf-b35a30f9069c"
+    },
+    {
+      "ticket": "a268af14-b367-46aa-9953-8fbe74537be3",
+      "id": "c19dd932-3de3-4319-a335-c6186197aeb7"
+    },
+    {
+      "ticket": "a268af14-b367-46aa-9953-8fbe74537be3",
+      "id": "7aa7e954-0423-4b59-8d49-be098b655a09"
+    },
+    {
+      "ticket": "a268af14-b367-46aa-9953-8fbe74537be3",
+      "id": "03cd0c5b-3664-47a7-bd27-0531cce8bf35"
+    }
+  ],
+  "todos": [
+    "56cae968-618b-4379-93fa-3188b1e9bee6",
+    "11e92894-ffb8-4d57-a915-37076ff97e73",
+    "933e4850-c708-4235-ba80-d615943a97c1",
+    "767a1950-aaa2-4913-be7d-f9e71006404d"
+  ],
+  "timeEntries": [],
+  "timer": "1f0fa460-ce20-4c06-ba5a-9424b5042c46"
+}

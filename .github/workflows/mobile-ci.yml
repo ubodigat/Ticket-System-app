@@ -1,0 +1,30 @@
+name: Mobile CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/kotlin-multiplatform
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android
+    uses: ./.github/workflows/android-ci.yml
+
+  ios:
+    name: iOS
+    uses: ./.github/workflows/ios-framework.yml
+
+  security:
+    name: Security
+    uses: ./.github/workflows/security-ci.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
+      actions: read

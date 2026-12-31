@@ -9,15 +9,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ConfirmationNumber
-import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.TaskAlt
-import androidx.compose.material.icons.outlined.TouchApp
+import com.ubodigat.ticketsystem.shared.icons.Icons
+import com.ubodigat.ticketsystem.shared.icons.outlined.ConfirmationNumber
+import com.ubodigat.ticketsystem.shared.icons.outlined.Devices
+import com.ubodigat.ticketsystem.shared.icons.outlined.Home
+import com.ubodigat.ticketsystem.shared.icons.outlined.Notifications
+import com.ubodigat.ticketsystem.shared.icons.outlined.Person
+import com.ubodigat.ticketsystem.shared.icons.outlined.Timer
+import com.ubodigat.ticketsystem.shared.icons.outlined.TaskAlt
+import com.ubodigat.ticketsystem.shared.icons.outlined.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -35,11 +35,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import org.koin.compose.viewmodel.koinViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
@@ -50,7 +51,7 @@ import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import com.ubodigat.ticketsystem.R
+import com.ubodigat.ticketsystem.shared.resources.*
 import com.ubodigat.ticketsystem.core.branding.CompanyLogo
 import com.ubodigat.ticketsystem.core.designsystem.MessageState
 import com.ubodigat.ticketsystem.core.designsystem.UserAvatar
@@ -71,12 +72,12 @@ import com.ubodigat.ticketsystem.feature.work.TimeHistoryScreen
 import com.ubodigat.ticketsystem.feature.work.TodosScreen
 
 /** Hauptbereiche: Start, Tickets, Geraete, Aufgaben und Zeiterfassung. */
-enum class Tab(val root: NavKey, val label: Int, val icon: ImageVector) {
-    HOME(HomeKey, R.string.nav_home, Icons.Outlined.Home),
-    TICKETS(TicketListKey, R.string.nav_tickets, Icons.Outlined.ConfirmationNumber),
-    DEVICES(DeviceListKey, R.string.nav_devices, Icons.Outlined.Devices),
-    TODOS(TodosKey, R.string.nav_todos, Icons.Outlined.TaskAlt),
-    TIMER(TimerKey, R.string.nav_timer, Icons.Outlined.Timer),
+enum class Tab(val root: NavKey, val label: StringResource, val icon: ImageVector) {
+    HOME(HomeKey, Res.string.nav_home, Icons.Outlined.Home),
+    TICKETS(TicketListKey, Res.string.nav_tickets, Icons.Outlined.ConfirmationNumber),
+    DEVICES(DeviceListKey, Res.string.nav_devices, Icons.Outlined.Devices),
+    TODOS(TodosKey, Res.string.nav_todos, Icons.Outlined.TaskAlt),
+    TIMER(TimerKey, Res.string.nav_timer, Icons.Outlined.Timer),
 }
 
 /**
@@ -86,7 +87,7 @@ enum class Tab(val root: NavKey, val label: Int, val icon: ImageVector) {
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun AppShell(session: SessionState.SignedIn) {
-    val connectivity = hiltViewModel<ServerConnectivityViewModel>(key = "connectivity:${session.profile.id}:${session.user.id}")
+    val connectivity = koinViewModel<ServerConnectivityViewModel>(key = "connectivity:${session.profile.id}:${session.user.id}")
     val disconnected by connectivity.disconnected.collectAsStateWithLifecycle()
     val isStaff = session.user.roleEnum.isStaff
     val tabs = remember(isStaff, session.settings.config.modules.devices) {
@@ -103,11 +104,11 @@ fun AppShell(session: SessionState.SignedIn) {
 
     // Ein Back-Stack je Tab; feste Aufrufreihenfolge (Compose-Regel), auch fuer ausgeblendete Tabs.
     val stacks: Map<Tab, NavBackStack<NavKey>> = mapOf(
-        Tab.HOME to rememberNavBackStack(HomeKey),
-        Tab.TICKETS to rememberNavBackStack(TicketListKey),
-        Tab.DEVICES to rememberNavBackStack(DeviceListKey),
-        Tab.TODOS to rememberNavBackStack(TodosKey),
-        Tab.TIMER to rememberNavBackStack(TimerKey),
+        Tab.HOME to rememberNavBackStack(NavSavedStateConfiguration, HomeKey),
+        Tab.TICKETS to rememberNavBackStack(NavSavedStateConfiguration, TicketListKey),
+        Tab.DEVICES to rememberNavBackStack(NavSavedStateConfiguration, DeviceListKey),
+        Tab.TODOS to rememberNavBackStack(NavSavedStateConfiguration, TodosKey),
+        Tab.TIMER to rememberNavBackStack(NavSavedStateConfiguration, TimerKey),
     )
 
     val navigator = remember(stacks, tabs) {
@@ -144,15 +145,22 @@ fun AppShell(session: SessionState.SignedIn) {
         entry<TicketListKey>(metadata = ListDetailSceneStrategy.listPane(sceneKey = "tickets", detailPlaceholder = { DetailPlaceholder() })) {
             TicketListScreen(navigator)
         }
-        entry<TicketDetailKey>(metadata = ListDetailSceneStrategy.detailPane()) { TicketDetailScreen(it.id, navigator) }
+        entry<TicketDetailKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = "tickets")) { TicketDetailScreen(it.id, navigator) }
         entry<CreateTicketKey> { CreateTicketScreen(it.deviceId, it.deviceLabel, navigator) }
+        entry<EditTicketKey> { com.ubodigat.ticketsystem.feature.tickets.EditTicketScreen(it.id, navigator) }
+        entry<EditDeviceKey> { com.ubodigat.ticketsystem.feature.devices.EditDeviceScreen(it.id, it.code, navigator) }
         entry<DeviceListKey>(metadata = ListDetailSceneStrategy.listPane(sceneKey = "devices", detailPlaceholder = { DetailPlaceholder() })) {
             DeviceListScreen(navigator)
         }
-        entry<DeviceDetailKey>(metadata = ListDetailSceneStrategy.detailPane()) { DeviceDetailScreen(it.id, navigator) }
+        entry<DeviceDetailKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = "devices")) { DeviceDetailScreen(it.id, navigator) }
+        entry<DeviceMaintenanceKey> { com.ubodigat.ticketsystem.feature.devices.DeviceMaintenanceScreen(it.deviceId, navigator) }
+        entry<InventoryAuditsKey> { com.ubodigat.ticketsystem.feature.devices.InventoryAuditsScreen(navigator) }
+        entry<InventoryAuditKey> { com.ubodigat.ticketsystem.feature.devices.InventoryAuditScreen(it.id, navigator) }
+        entry<InventoryScanKey> { ScannerScreen(navigator, inventoryAuditId = it.auditId) }
         entry<ScannerKey> { ScannerScreen(navigator) }
         entry<ScanDeviceForTicketKey> { ScannerScreen(navigator, pickMode = true) }
         entry<TodosKey> { TodosScreen(navigator) }
+        entry<RecurringTodosKey> { com.ubodigat.ticketsystem.feature.work.RecurringTodosScreen(navigator) }
         entry<TodoDetailKey> { com.ubodigat.ticketsystem.feature.work.TodoDetailScreen(it.id, navigator) }
         entry<TimerKey> { TimerScreen(navigator) }
         entry<TimeHistoryKey> { TimeHistoryScreen(navigator) }
@@ -190,11 +198,11 @@ fun AppShell(session: SessionState.SignedIn) {
             val top = stacks.getValue(current).lastOrNull()
             val companyName = session.settings.companyName?.takeIf { it.isNotBlank() }
                 ?: session.settings.portalName?.takeIf { it.isNotBlank() }
-                ?: stringResource(R.string.app_name)
+                ?: stringResource(Res.string.app_name)
             val headerTitle = when (top) {
                 HomeKey -> companyName
-                TicketListKey -> stringResource(R.string.nav_tickets)
-                TimerKey -> stringResource(R.string.timer_title)
+                TicketListKey -> stringResource(Res.string.nav_tickets)
+                TimerKey -> stringResource(Res.string.timer_title)
                 else -> null
             }
             if (headerTitle != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -214,16 +222,16 @@ fun AppShell(session: SessionState.SignedIn) {
                     Text(headerTitle, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 }
                 IconButton(onClick = { navigator.open(NotificationsKey) }) {
-                    Icon(Icons.Outlined.Notifications, contentDescription = stringResource(R.string.nav_notifications))
+                    Icon(Icons.Outlined.Notifications, contentDescription = stringResource(Res.string.nav_notifications))
                 }
-                val profileLabel = stringResource(R.string.nav_profile)
+                val profileLabel = stringResource(Res.string.nav_profile)
                 IconButton(onClick = { navigator.open(ProfileKey) }, modifier = Modifier.semantics { contentDescription = profileLabel }) {
                     UserAvatar(session)
                 }
             }
             if (disconnected) {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer) {
-                    Text(stringResource(R.string.server_disconnected), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                    Text(stringResource(Res.string.server_disconnected), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
                 }
             }
             if (isStaff && current != Tab.TIMER) TimerBar(onOpenTicket = { navigator.open(TicketDetailKey(it)) })
@@ -242,5 +250,5 @@ fun AppShell(session: SessionState.SignedIn) {
 
 @Composable
 private fun DetailPlaceholder() {
-    MessageState(icon = Icons.Outlined.TouchApp, title = stringResource(R.string.detail_placeholder))
+    MessageState(icon = Icons.Outlined.TouchApp, title = stringResource(Res.string.detail_placeholder))
 }

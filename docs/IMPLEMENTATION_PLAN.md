@@ -106,7 +106,7 @@ Barrierefreiheit: TalkBack-Labels, Schriftgröße bis 200 %, Mindest-Trefferflä
 | Thema | Umsetzung |
 | --- | --- |
 | Transport | Nur HTTPS. Server spricht nur TLS 1.3 → OkHttp `ConnectionSpec` auf TLS 1.3 begrenzen. Kein Cleartext (`network_security_config`) |
-| Eigene/selbst signierte Zertifikate (F-41) | Systemspeicher + per MDM verteilte CAs. Zusätzlich: beim Hinzufügen eines Servers SHA-256-Fingerabdruck anzeigen, den der Admin in der Weboberfläche abgleicht → Pin pro Serverprofil. **Nie** „Zertifikat ignorieren" |
+| Unternehmenszertifikate (F-41) | Vertrauenswürdige CA im Systemspeicher oder per MDM verteilen. Ein optionaler SHA-256-Pin ist nur eine zusätzliche Einschränkung nach gültiger CA- und Hostnamenprüfung. Ein bloßer Fingerabdruck legitimiert kein selbst signiertes Blattzertifikat. **Nie** „Zertifikat ignorieren" |
 | Geheimnisse | Keystore-Schlüssel (AES-GCM, vorhanden in `SecureStorage`) – **je Serverprofil eigener Alias**; Gerätesitzungs-Schlüssel (S2) als nicht exportierbarer EC-Schlüssel, wenn verfügbar StrongBox |
 | Kein EncryptedSharedPreferences | Veraltet; wird nicht verwendet (bereits so umgesetzt) |
 | App-Sperre | Optional per Biometrie/Gerätesperre (`BiometricPrompt`, `BIOMETRIC_STRONG or DEVICE_CREDENTIAL`), vom Admin erzwingbar (Managed Config) |

@@ -1,0 +1,93 @@
+name: Signed Android Release Artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing version tag, for example v1.2.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  signed-apk:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Validate tag and signing inputs
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          if ($env:RELEASE_VERSION -notmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a semantic version tag such as v1.2.0' }
+          foreach ($name in @('ANDROID_KEYSTORE_B64', 'ANDROID_RELEASE_STORE_PASSWORD', 'ANDROID_RELEASE_KEY_ALIAS', 'ANDROID_RELEASE_KEY_PASSWORD')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name secret" }
+          }
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.version }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Restore signing key
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+        run: |
+          $keyPath = Join-Path $env:RUNNER_TEMP 'android-release.jks'
+          [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:ANDROID_KEYSTORE_B64))
+          "ANDROID_RELEASE_KEYSTORE_PATH=$keyPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build signed APK from tag
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          .\gradlew.bat :core:allTests :shared:allTests :app:lintRelease :app:assembleRelease "-PappVersion=$($env:RELEASE_VERSION.Substring(1))" --no-daemon --no-configuration-cache
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify APK signature and create checksum
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $apk = 'app/build/outputs/apk/release/app-release.apk'
+          if (!(Test-Path $apk)) { throw 'Signed release APK missing' }
+          $apksigner = Get-ChildItem "$env:ANDROID_HOME/build-tools/*/apksigner.bat" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          & $apksigner verify --verbose $apk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force release | Out-Null
+          $out = "Ticket-System-Android-$env:RELEASE_VERSION.apk"
+          Copy-Item $apk "release/$out"
+          $hash = (Get-FileHash "release/$out" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $out" | Set-Content release/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signed-android-${{ inputs.version }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Remove temporary signing key
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:ANDROID_RELEASE_KEYSTORE_PATH -and (Test-Path $env:ANDROID_RELEASE_KEYSTORE_PATH)) {
+            Remove-Item $env:ANDROID_RELEASE_KEYSTORE_PATH -Force
+          }

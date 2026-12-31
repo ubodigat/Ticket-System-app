@@ -1,8 +1,5 @@
 package com.ubodigat.ticketsystem.feature.tickets
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,13 +17,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.QrCodeScanner
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Warning
+import com.ubodigat.ticketsystem.shared.icons.Icons
+import com.ubodigat.ticketsystem.shared.icons.outlined.AttachFile
+import com.ubodigat.ticketsystem.shared.icons.outlined.Close
+import com.ubodigat.ticketsystem.shared.icons.outlined.Person
+import com.ubodigat.ticketsystem.shared.icons.outlined.QrCodeScanner
+import com.ubodigat.ticketsystem.shared.icons.outlined.Search
+import com.ubodigat.ticketsystem.shared.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,16 +48,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.ubodigat.ticketsystem.R
+import com.ubodigat.ticketsystem.shared.resources.*
 import com.ubodigat.ticketsystem.core.designsystem.ErrorState
 import com.ubodigat.ticketsystem.core.designsystem.FieldShape
 import com.ubodigat.ticketsystem.core.designsystem.FormDropdown
@@ -86,10 +83,10 @@ import com.ubodigat.ticketsystem.navigation.AppTopBar
 import com.ubodigat.ticketsystem.navigation.Navigator
 import com.ubodigat.ticketsystem.navigation.ScanDeviceForTicketKey
 import com.ubodigat.ticketsystem.navigation.TicketDetailKey
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedFactory
-import dagger.assisted.AssistedInject
-import dagger.hilt.android.lifecycle.HiltViewModel
+import com.ubodigat.ticketsystem.core.platform.PickedFile
+import com.ubodigat.ticketsystem.platform.rememberFilePicker
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,7 +94,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.Normalizer
 
 data class CreateTicketForm(
     val categories: List<Category> = emptyList(),
@@ -118,7 +114,7 @@ data class CreateTicketForm(
     val deviceLabel: String? = null,
     /** Offene Tickets zum gewaehlten Geraet: Hinweis gegen Doppelmeldungen (Plan v2 §4). */
     val openDeviceTickets: List<DeviceTicket> = emptyList(),
-    val photos: List<Uri> = emptyList(),
+    val photos: List<PickedFile> = emptyList(),
     val submitting: Boolean = false,
 ) {
     /** Bei mehreren zugeordneten Standorten verlangt der Server eine Auswahl (location_required). */
@@ -137,18 +133,14 @@ sealed interface CreateEvent {
     data class Failed(val error: Throwable) : CreateEvent
 }
 
-@HiltViewModel(assistedFactory = CreateTicketViewModel.Factory::class)
-class CreateTicketViewModel @AssistedInject constructor(
-    @Assisted("deviceId") initialDeviceId: String?,
-    @Assisted("deviceLabel") initialDeviceLabel: String?,
+class CreateTicketViewModel(
+    initialDeviceId: String?,
+    initialDeviceLabel: String?,
     private val tickets: TicketRepository,
     private val devices: DeviceRepository,
     private val uploads: UploadRepository,
     private val session: SessionManager,
 ) : ViewModel() {
-    @AssistedFactory interface Factory {
-        fun create(@Assisted("deviceId") deviceId: String?, @Assisted("deviceLabel") deviceLabel: String?): CreateTicketViewModel
-    }
 
     private val _form = MutableStateFlow(CreateTicketForm(deviceId = initialDeviceId, deviceLabel = initialDeviceLabel))
     val form = _form.asStateFlow()
@@ -239,8 +231,8 @@ class CreateTicketViewModel @AssistedInject constructor(
         }
     }
 
-    fun addPhotos(uris: List<Uri>) = _form.update { it.copy(photos = (it.photos + uris).distinct().take(MAX_PHOTOS)) }
-    fun removePhoto(uri: Uri) = _form.update { it.copy(photos = it.photos - uri) }
+    fun addPhotos(files: List<PickedFile>) = _form.update { it.copy(photos = (it.photos + files).distinct().take(MAX_PHOTOS)) }
+    fun removePhoto(file: PickedFile) = _form.update { it.copy(photos = it.photos - file) }
 
     fun submit() {
         val f = _form.value
@@ -261,8 +253,8 @@ class CreateTicketViewModel @AssistedInject constructor(
                 onSuccess = { ticket ->
                     // Anhaenge erst nach dem Anlegen: Uploads brauchen die Ticket-ID.
                     var uploadFailed = false
-                    for (uri in f.photos) {
-                        if (uploads.uploadToTicket(ticket.id, uri).isFailure) uploadFailed = true
+                    for (file in f.photos) {
+                        if (uploads.uploadToTicket(ticket.id, file).isFailure) uploadFailed = true
                     }
                     _events.send(CreateEvent.Created(ticket.id, uploadFailed))
                 },
@@ -275,18 +267,27 @@ class CreateTicketViewModel @AssistedInject constructor(
     companion object { const val MAX_PHOTOS = 5 }
 }
 
+private val FOLDED: Map<Char, Char> = mapOf(
+    "àáâãäåāăą" to 'a', "çćč" to 'c', "ď" to 'd', "èéêëēėęě" to 'e', "ìíîïīį" to 'i',
+    "ł" to 'l', "ñńň" to 'n', "òóôõöøōő" to 'o', "ř" to 'r', "śšş" to 's', "ť" to 't',
+    "ùúûüūůű" to 'u', "ýÿ" to 'y', "źżž" to 'z',
+).flatMap { (accented, plain) -> accented.map { it to plain } }.toMap()
+
+/** Entfernt gaengige Akzente (wie Unicode-NFD ohne Kombinationszeichen) aus Kleinbuchstaben; ß bleibt erhalten. */
+internal fun foldDiacritics(text: String): String = buildString(text.length) {
+    for (c in text) append(FOLDED[c] ?: c)
+}
+
 /** Suche ohne Gross-/Kleinschreibung und Akzente; alle Woerter muessen in Name, Benutzername oder E-Mail vorkommen. */
 internal fun AuthUser.matchesQuery(query: String): Boolean {
-    fun norm(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
+    fun norm(s: String) = foldDiacritics(s.lowercase())
     val haystack = norm(listOfNotNull(name, username, email).joinToString(" "))
     return norm(query).split(Regex("\\s+")).filter { it.isNotEmpty() }.all { haystack.contains(it) }
 }
 
 @Composable
 fun CreateTicketScreen(deviceId: String?, deviceLabel: String?, navigator: Navigator) {
-    val viewModel = hiltViewModel<CreateTicketViewModel, CreateTicketViewModel.Factory>(key = "create:$deviceId") {
-        it.create(deviceId, deviceLabel)
-    }
+    val viewModel = koinViewModel<CreateTicketViewModel>(key = "create:$deviceId") { parametersOf(deviceId, deviceLabel) }
     val form by viewModel.form.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val loadError by viewModel.loadError.collectAsStateWithLifecycle()
@@ -300,11 +301,9 @@ fun CreateTicketScreen(deviceId: String?, deviceLabel: String?, navigator: Navig
             }
         }
     }
-    val pickAttachments = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) viewModel.addPhotos(uris)
-    }
+    val pickAttachments = rememberFilePicker(viewModel::addPhotos)
 
-    Scaffold(topBar = { AppTopBar(stringResource(R.string.ticket_submit), navigator) }) { padding ->
+    Scaffold(topBar = { AppTopBar(stringResource(Res.string.ticket_submit), navigator) }) { padding ->
         Box(Modifier.padding(padding).fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
             when {
                 loading -> SkeletonList(rows = 4)
@@ -314,7 +313,7 @@ fun CreateTicketScreen(deviceId: String?, deviceLabel: String?, navigator: Navig
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     if (form.people.isNotEmpty() || form.peopleError != null) {
-                        FormSection(stringResource(R.string.ticket_created_for)) {
+                        FormSection(stringResource(Res.string.ticket_created_for)) {
                             PersonPicker(
                                 people = form.people.filter { it.id != viewModel.currentUserId },
                                 selectedId = form.onBehalfOfUserId,
@@ -323,20 +322,20 @@ fun CreateTicketScreen(deviceId: String?, deviceLabel: String?, navigator: Navig
                             )
                         }
                     }
-                    FormSection(stringResource(R.string.ticket_title), required = true) {
+                    FormSection(stringResource(Res.string.ticket_title), required = true) {
                         FormTextField(
                             value = form.title,
                             onValueChange = { v -> viewModel.update { it.copy(title = v.take(255)) } },
-                            placeholder = stringResource(R.string.ticket_subject_hint),
+                            placeholder = stringResource(Res.string.ticket_subject_hint),
                         )
                     }
                     if (form.categories.isNotEmpty()) {
-                        FormSection(stringResource(R.string.ticket_category), required = form.categoryRequired) {
+                        FormSection(stringResource(Res.string.ticket_category), required = form.categoryRequired) {
                             FormDropdown(
                                 value = form.category?.name,
-                                placeholder = stringResource(R.string.ticket_category_hint),
+                                placeholder = stringResource(Res.string.ticket_category_hint),
                                 options = (if (form.categoryRequired) emptyList() else listOf(null)) + form.categories,
-                                optionLabel = { it?.name ?: stringResource(R.string.ticket_category_none) },
+                                optionLabel = { it?.name ?: stringResource(Res.string.ticket_category_none) },
                                 onSelect = viewModel::selectCategory,
                             )
                         }
@@ -356,16 +355,16 @@ fun CreateTicketScreen(deviceId: String?, deviceLabel: String?, navigator: Navig
                             }
                         }
                     }
-                    FormSection(stringResource(R.string.ticket_description), required = true) {
+                    FormSection(stringResource(Res.string.ticket_description), required = true) {
                         FormTextField(
                             value = form.description,
                             onValueChange = { v -> viewModel.update { it.copy(description = v) } },
-                            placeholder = stringResource(R.string.ticket_description_hint),
+                            placeholder = stringResource(Res.string.ticket_description_hint),
                             singleLine = false,
                             minLines = 4,
                         )
                     }
-                    FormSection(stringResource(R.string.ticket_priority)) {
+                    FormSection(stringResource(Res.string.ticket_priority)) {
                         FormDropdown(
                             value = priorityLabel(form.priority),
                             placeholder = "",
@@ -376,10 +375,10 @@ fun CreateTicketScreen(deviceId: String?, deviceLabel: String?, navigator: Navig
                     }
                     if (form.needsLocation || form.onBehalfOfUserId != null) {
                         val available = if (form.onBehalfOfUserId == null) form.locations.filter { it.assigned } else form.locations
-                        FormSection(stringResource(R.string.ticket_location), required = form.needsLocation) {
+                        FormSection(stringResource(Res.string.ticket_location), required = form.needsLocation) {
                             FormDropdown(
                                 value = available.firstOrNull { it.id == form.locationId }?.name,
-                                placeholder = stringResource(R.string.ticket_location_hint),
+                                placeholder = stringResource(Res.string.ticket_location_hint),
                                 options = available,
                                 optionLabel = { it.name },
                                 onSelect = { loc -> viewModel.update { it.copy(locationId = loc.id) } },
@@ -387,7 +386,7 @@ fun CreateTicketScreen(deviceId: String?, deviceLabel: String?, navigator: Navig
                         }
                     }
                     DeviceSection(form, viewModel, onScan = { navigator.open(ScanDeviceForTicketKey) })
-                    AttachmentSection(form.photos, onAdd = { pickAttachments.launch(arrayOf("*/*")) }, onRemove = viewModel::removePhoto)
+                    AttachmentSection(form.photos, onAdd = pickAttachments, onRemove = viewModel::removePhoto)
                     submitError?.let {
                         Text(errorMessage(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -398,7 +397,7 @@ fun CreateTicketScreen(deviceId: String?, deviceLabel: String?, navigator: Navig
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     ) {
                         if (form.submitting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Text(stringResource(R.string.ticket_submit), style = MaterialTheme.typography.titleSmall)
+                        else Text(stringResource(Res.string.ticket_submit), style = MaterialTheme.typography.titleSmall)
                     }
                 }
             }
@@ -428,7 +427,7 @@ private fun PersonPicker(people: List<AuthUser>, selectedId: String?, error: Thr
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = { onSelect(null) }) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.ticket_person_clear))
+                    Icon(Icons.Outlined.Close, contentDescription = stringResource(Res.string.ticket_person_clear))
                 }
             }
         }
@@ -437,18 +436,18 @@ private fun PersonPicker(people: List<AuthUser>, selectedId: String?, error: Thr
     FormTextField(
         value = query,
         onValueChange = { query = it },
-        placeholder = stringResource(R.string.ticket_person_search_hint),
+        placeholder = stringResource(Res.string.ticket_person_search_hint),
         leadingIcon = { Icon(Icons.Outlined.Search, null) },
         trailingIcon = if (query.isNotEmpty()) {
-            { IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_remove)) } }
+            { IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, contentDescription = stringResource(Res.string.action_remove)) } }
         } else null,
-        supportingText = if (query.isBlank()) stringResource(R.string.ticket_for_me) else null,
+        supportingText = if (query.isBlank()) stringResource(Res.string.ticket_for_me) else null,
     )
     if (query.isNotBlank()) {
         val matches = remember(query, people) { people.filter { it.matchesQuery(query) }.take(8) }
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh), shape = FieldShape) {
             if (matches.isEmpty()) {
-                Text(stringResource(R.string.ticket_person_none_found), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(Res.string.ticket_person_none_found), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else matches.forEachIndexed { index, person ->
                 if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ListItem(
@@ -469,19 +468,19 @@ private fun PersonPicker(people: List<AuthUser>, selectedId: String?, error: Thr
 private fun DeviceSection(form: CreateTicketForm, viewModel: CreateTicketViewModel, onScan: () -> Unit) {
     val canScan = viewModel.devicesEnabled
     if (!canScan && form.deviceId == null && form.myDevices.isEmpty()) return
-    FormSection(stringResource(R.string.ticket_linked_device)) {
+    FormSection(stringResource(Res.string.ticket_linked_device)) {
         val scanIcon: @Composable () -> Unit = {
             if (form.deviceId != null) {
                 IconButton(onClick = { viewModel.selectDevice(null, null) }) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_remove))
+                    Icon(Icons.Outlined.Close, contentDescription = stringResource(Res.string.action_remove))
                 }
             } else if (canScan) {
-                IconButton(onClick = onScan) { Icon(Icons.Outlined.QrCodeScanner, contentDescription = stringResource(R.string.scan_title)) }
+                IconButton(onClick = onScan) { Icon(Icons.Outlined.QrCodeScanner, contentDescription = stringResource(Res.string.scan_title)) }
             }
         }
         FormDropdown(
             value = form.deviceLabel ?: form.deviceId,
-            placeholder = stringResource(R.string.ticket_device_hint),
+            placeholder = stringResource(Res.string.ticket_device_hint),
             options = form.myDevices,
             optionLabel = { d -> "${d.inventoryNumber} · ${d.name}" },
             onSelect = { d -> viewModel.selectDevice(d.id, "${d.inventoryNumber} · ${d.name}") },
@@ -493,7 +492,7 @@ private fun DeviceSection(form: CreateTicketForm, viewModel: CreateTicketViewMod
                 Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Outlined.Warning, null, tint = LocalSemanticColors.current.warning)
                     Column {
-                        Text(stringResource(R.string.device_open_tickets_warning, form.openDeviceTickets.size), style = MaterialTheme.typography.bodyMedium)
+                        Text(pluralStringResource(Res.plurals.device_open_tickets_warning, form.openDeviceTickets.size, form.openDeviceTickets.size), style = MaterialTheme.typography.bodyMedium)
                         form.openDeviceTickets.take(3).forEach {
                             Text("#${it.ticketNumber} ${it.title}", style = MaterialTheme.typography.bodySmall)
                         }
@@ -506,7 +505,7 @@ private fun DeviceSection(form: CreateTicketForm, viewModel: CreateTicketViewMod
 
 /** "Anhaenge hinzufuegen" als flache Flaeche wie in der Vorlage, darunter die gewaehlten Dateien. */
 @Composable
-private fun AttachmentSection(photos: List<Uri>, onAdd: () -> Unit, onRemove: (Uri) -> Unit) {
+private fun AttachmentSection(photos: List<PickedFile>, onAdd: () -> Unit, onRemove: (PickedFile) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (photos.size < CreateTicketViewModel.MAX_PHOTOS) {
             Button(
@@ -519,7 +518,7 @@ private fun AttachmentSection(photos: List<Uri>, onAdd: () -> Unit, onRemove: (U
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) {
                 Icon(Icons.Outlined.AttachFile, null, Modifier.size(18.dp))
-                Text(stringResource(R.string.ticket_add_attachments), Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.SemiBold)
+                Text(stringResource(Res.string.ticket_add_attachments), Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.SemiBold)
             }
         }
         if (photos.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -527,8 +526,8 @@ private fun AttachmentSection(photos: List<Uri>, onAdd: () -> Unit, onRemove: (U
                 InputChip(
                     selected = false,
                     onClick = { onRemove(uri) },
-                    label = { Text(stringResource(R.string.ticket_attachment_n, index + 1)) },
-                    trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_remove), Modifier.size(16.dp)) },
+                    label = { Text(stringResource(Res.string.ticket_attachment_n, index + 1)) },
+                    trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = stringResource(Res.string.action_remove), Modifier.size(16.dp)) },
                 )
             }
         }
