@@ -1,3 +1,5 @@
+# Xcode-Projekt fuer die iOS-Huelle. Erzeugen mit:  ./gradlew writeIosVersion && cd iosApp && xcodegen generate
+# Die eigentliche App (Oberflaeche, Logik) kommt aus dem Kotlin-Framework TicketSystemShared (:shared).
 name: TicketSystem
 
 options:
@@ -5,31 +7,71 @@ options:
   deploymentTarget:
     iOS: "17.0"
 
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    # Das Gradle-Skript laeuft ausserhalb der Xcode-Sandbox (liest das Repository).
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
 targets:
   TicketSystem:
     type: application
     platform: iOS
+    configFiles:
+      Debug: Version.xcconfig
+      Release: Version.xcconfig
 
     sources:
       - Sources
+      - path: Resources
+        buildPhase: resources
 
-    dependencies:
-      - framework: ../shared/build/bin/iosSimulatorArm64/debugFramework/TicketSystemShared.framework
-        embed: false
+    preBuildScripts:
+      - name: Kotlin-Framework bauen
+        basedOnDependencyAnalysis: false
+        script: |
+          cd "$SRCROOT/.."
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode --no-configuration-cache
 
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ubodigat.ticketsystem
         PRODUCT_NAME: TicketSystem
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "Ticket System"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        SWIFT_VERSION: "5.0"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSCameraUsageDescription: "Die Kamera wird nur zum Scannen von QR- und Barcodes an Geräten verwendet."
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Face ID schützt den Zugriff auf die App (App-Sperre)."
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Die App verbindet sich mit dem Ticket-System-Server deines Unternehmens, der im lokalen Netzwerk liegen kann."
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        FRAMEWORK_SEARCH_PATHS: "$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+        OTHER_LDFLAGS: "$(inherited) -framework TicketSystemShared"
+        # Signierung: ohne kostenpflichtiges Apple-Konto nur fuer Simulator/Selbstsignierung. Team-ID kommt spaeter per
+        # xcodebuild DEVELOPMENT_TEAM=... aus den CI-Secrets.
+        CODE_SIGN_STYLE: Automatic
+
+  TicketSystemUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: TicketSystem
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ubodigat.ticketsystem.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TicketSystem
 
 schemes:
   TicketSystem:
     build:
       targets:
         TicketSystem: all
+        TicketSystemUITests: [test]
+    test:
+      targets:
+        - TicketSystemUITests

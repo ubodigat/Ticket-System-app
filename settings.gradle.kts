@@ -25,4 +25,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ticket-system"
-include(":app", ":shared")
+// :core  = Geschaeftslogik ohne UI (Modelle, API, Sitzung, Repositories, Plattform-Schnittstellen)
+// :shared = gemeinsame Compose-Oberflaeche, erzeugt das iOS-Framework TicketSystemShared
+// :app    = Android-Huelle
+include(":app", ":core", ":shared")

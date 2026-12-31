@@ -1,3 +1,8 @@
+// Eine fachliche Versionsnummer fuer Android und iOS (gradle.properties: appVersion, im Release aus dem Git-Tag).
+val appVersion = providers.gradleProperty("appVersion").get()
+val appVersionCode = appVersion.substringBefore('-').split('.').map { it.toInt() }
+    .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -20,8 +25,8 @@ android {
         // Plan v2, Entscheidung 1: Android 11+, damit Firmen- und Scannergeraete (Android 11-13) unterstuetzt werden.
         minSdk = 30
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -52,6 +57,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core"))
     implementation(project(":shared"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

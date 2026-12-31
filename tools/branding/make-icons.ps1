@@ -124,5 +124,10 @@ foreach ($store in @(@(512, 'store-icon-512.png'), @(1024, 'app-icon-1024.png'))
     $fg = [System.Drawing.Graphics]::FromImage($flat); $fg.DrawImage($bmp, 0, 0, $n, $n); $fg.Dispose()
     Save-Png $flat (Join-Path $root "docs\branding\$($store[1])"); $flat.Dispose(); $g.Dispose(); $bmp.Dispose()
 }
+# iOS-App-Icon (Asset-Katalog der Xcode-Huelle) = 1024er-Vorlage ohne Transparenz.
+$iosIcon = Join-Path $root 'iosApp\Resources\Assets.xcassets\AppIcon.appiconset\app-icon-1024.png'
+New-Item -ItemType Directory -Force -Path (Split-Path $iosIcon) | Out-Null
+[System.IO.File]::Copy((Join-Path $root 'docs\branding\app-icon-1024.png'), $iosIcon, $true)
+
 $logo.Dispose(); $mono.Dispose()
 Write-Output 'Fertig.'
